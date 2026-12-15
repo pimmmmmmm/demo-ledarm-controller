@@ -1,0 +1,756 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Swarm arm planner</title>
+<meta name="claude:search" content="A prototype by Pim Brueren: three flocks of light points drift over a canal and each flock steers one robot arm with a glowing ring. The page checks whether each arm can follow its flock, flags targets out of reach, joints at their limit, joints that would have to turn too fast and arms that come too close, and has a planner switch that keeps the arms inside their limits. Shows the arms in 3D with joint speed and tracking charts, and can play a drone of sound from the arms. Illustrative model, not a real robot.">
+<style>
+/* Plan: the same small CAD tool as the wire path solver and the tile page: white parameter column, hairline rules, system sans, ink and one signal red. The viewport is a dark night canal so the light reads; everything around it stays plain. */
+:root{--ink:#16181a;--muted:#636b73;--line:#d3d7db;--paper:#f4f5f6;--panel:#fff;--signal:#b4232c;--sans:"Helvetica Neue",Helvetica,Arial,sans-serif;color-scheme:light}
+*{box-sizing:border-box}
+html,body{margin:0}
+body{background:var(--paper);color:var(--ink);font:13px/1.45 var(--sans);-webkit-text-size-adjust:100%}
+button,input{font:inherit;color:inherit}
+h1,h2{margin:0;font-weight:700}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.bar{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+.bar h1{font-size:14px}
+.bar span{color:var(--muted)}
+.bar .flag{margin-left:auto;font-size:12px}
+.app{display:grid;grid-template-columns:1fr;grid-template-areas:"view" "trans" "prof" "side";gap:0}
+@media (min-width:900px){.app{grid-template-columns:minmax(0,1fr) 300px;grid-template-areas:"view side" "trans side" "prof side";grid-template-rows:auto auto 1fr;min-height:calc(100vh - 42px)}}
+.viewport{grid-area:view;position:relative;height:clamp(320px,84vw,560px);background:#070a12;border-bottom:1px solid var(--line);overflow:hidden}
+@media (min-width:900px){.viewport{height:clamp(420px,64vh,640px)}}
+#gl{display:block;position:absolute;left:0;top:0;touch-action:none;cursor:grab;outline:none}
+#gl:active{cursor:grabbing}
+#gl:focus-visible{box-shadow:inset 0 0 0 2px #fff}
+.vlabel{position:absolute;left:12px;top:10px;font-size:12px;color:#c3cbd6;pointer-events:none}
+.vlabel b{color:#fff}
+.vlabel.off b{color:#ff6b73}
+.hint{position:absolute;right:12px;top:10px;margin:0;font-size:12px;color:#8e99a8;pointer-events:none}
+.trans{grid-area:trans;display:flex;align-items:center;gap:14px;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
+.trans .sl{flex:1;margin:0;min-width:0}
+.trans .row{margin-bottom:4px}
+.profile{grid-area:prof;padding:14px 16px 20px;background:var(--panel)}
+.profile h2{font-size:12px;color:var(--muted);font-weight:400;margin-bottom:8px}
+#cvwrap{width:100%}
+#cv{display:block;cursor:ew-resize;touch-action:none}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:10px;color:var(--muted);font-size:12px}
+.legend i{display:inline-block;width:10px;height:10px;margin-right:7px;vertical-align:-1px;border:1px solid rgba(22,26,31,.4)}
+.legend i.ln{height:3px;border:0;vertical-align:3px;width:16px}
+.side{grid-area:side;background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column}
+.blk{padding:14px 16px;border-bottom:1px solid var(--line)}
+.blk h2{font-size:12px;color:var(--muted);font-weight:400;margin-bottom:10px}
+.row{display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.opt{display:flex;align-items:center;gap:8px;padding:3px 0;cursor:pointer}
+.opt input{margin:0;accent-color:var(--ink);width:15px;height:15px}
+.sl{margin-bottom:12px}
+.sl:last-child{margin-bottom:0}
+.sl .row{margin-bottom:5px}
+.sl output{font-variant-numeric:tabular-nums}
+input[type=range]{--p:50%;-webkit-appearance:none;appearance:none;display:block;width:100%;height:24px;margin:0;border:1px solid #aab1b8;border-radius:2px;cursor:ew-resize;background:linear-gradient(to right,#c3c9cf var(--p),#eceef0 var(--p))}
+input[type=range]::-webkit-slider-runnable-track{height:22px;background:transparent}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:5px;height:22px;background:var(--ink);border:0;border-radius:0}
+input[type=range]::-moz-range-track{height:22px;background:transparent}
+input[type=range]::-moz-range-thumb{width:5px;height:22px;background:var(--ink);border:0;border-radius:0}
+input:focus-visible,button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+dl{margin:0}
+dl>div{display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid #eceef0}
+dl>div:last-child{border-bottom:0}
+dt{color:var(--muted)}
+dd{margin:0;font-variant-numeric:tabular-nums;text-align:right}
+#pill{font-weight:700}
+#pill[data-s=warn]{color:var(--signal)}
+.btns{display:flex;gap:8px;flex-wrap:wrap}
+.b{background:#fff;border:1px solid #9aa1a8;border-radius:3px;padding:8px 12px;cursor:pointer}
+.b:hover{background:#f0f1f2}
+.b.pri{background:var(--ink);border-color:var(--ink);color:#fff;min-width:118px}
+.b.pri:hover{background:#2c3034}
+.note{margin:10px 0 0;color:var(--muted);font-size:12px}
+#alert{position:absolute;left:12px;bottom:12px;max-width:min(430px,80%);background:#fff;border:1px solid var(--signal);border-left-width:5px;padding:8px 12px;font-size:13px;box-shadow:0 1px 6px rgba(0,0,0,.4);color:var(--ink)}
+#alert[hidden]{display:none}
+#alert b{color:var(--signal)}
+#alert span{display:block;color:var(--muted);font-size:12px;margin-top:2px}
+.rview{position:absolute;right:12px;bottom:10px;padding:3px 9px;font-size:12px}
+#errstrip{display:block;width:100%;height:16px;margin-top:3px}
+.pause{display:flex;align-items:center;gap:6px;white-space:nowrap;color:var(--muted)}
+.pause input{margin:0;accent-color:var(--ink);width:15px;height:15px}
+.errlist{list-style:none;margin:0;padding:0}
+.errlist li{display:flex;align-items:baseline;gap:8px;padding:6px 0;border-bottom:1px solid #eceef0}
+.errlist li:last-child{border-bottom:0}
+.errlist i{width:10px;height:10px;flex:none;border:1px solid rgba(22,26,31,.4)}
+.errlist .tx{flex:1}
+.errlist .tx small{display:block;color:var(--muted);font-size:12px}
+.errlist button{padding:3px 9px;font-size:12px}
+.okline{color:var(--muted);margin:0 0 8px}
+@media (max-width:600px){.trans{flex-wrap:wrap}.trans .sl{flex:1 1 100%;order:3}.hint{display:none}.bar .flag{margin-left:0}}
+.foot{padding:10px 16px;font-size:12px;color:var(--muted);display:flex;justify-content:space-between;background:var(--panel);border-top:1px solid var(--line)}
+.foot a{color:var(--ink)}
+</style>
+</head>
+<body>
+<header class="bar"><h1>Swarm arm planner</h1><span>Three flocks of light each steer a robot arm, and the planner keeps the arms inside their limits</span><span class="flag">Illustrative model, not a real robot</span></header>
+<div class="app">
+  <section class="viewport" id="sheet" aria-label="3D viewport">
+    <canvas id="gl" tabindex="0" role="img" aria-label="Three robot arms on a quay, each with a glowing ring, following three flocks of light over the water. Drag to orbit, arrow keys rotate."></canvas>
+    <span class="vlabel" id="vlabel"></span>
+    <p class="hint">Drag to orbit, scroll to zoom</p>
+    <div id="alert" role="alert" hidden></div>
+    <button class="b rview" id="bReset" type="button">Reset view</button>
+  </section>
+  <section class="trans" aria-label="Playback">
+    <button class="b pri" id="bPlay" type="button">Play</button>
+    <div class="sl"><div class="row"><label for="iT">Time</label><output id="oT"></output></div><input autocomplete="off" id="iT" type="range" min="0" max="1199" step="1" value="0"><canvas id="errstrip" height="16" aria-hidden="true"></canvas></div>
+    <label class="pause"><input autocomplete="off" type="checkbox" id="kPause" checked>Pause at errors</label>
+  </section>
+  <section class="profile" id="prof" aria-label="Joint speed and tracking over time">
+    <h2>Over the whole 40 seconds. Click or drag to move through time.</h2>
+    <div id="cvwrap"><canvas id="cv" role="img" aria-label="Chart of the fastest joint of each arm against its speed limit, and of the distance between each arm tip and its flock"></canvas></div>
+    <div class="legend" id="legend"><span><i class="ln" style="background:#0f9d8a"></i>Arm 1</span><span><i class="ln" style="background:#c28a00"></i>Arm 2</span><span><i class="ln" style="background:#d63a8c"></i>Arm 3</span><span><i style="background:#e11d2e"></i>Out of reach</span><span><i style="background:#f08a24"></i>Joint at its limit</span><span><i style="background:#3b82c4"></i>Too fast for the joints</span><span><i style="background:#8b3fc6"></i>Arms too close</span></div>
+  </section>
+  <aside class="side" aria-label="Parameters and results">
+    <section class="blk"><h2>Result</h2>
+      <dl>
+        <div><dt>Arms</dt><dd id="pill" data-s="run"><span id="status">Starting</span></dd></div>
+        <div><dt>Time with errors</dt><dd id="rErr">-</dd></div>
+        <div><dt>The swarm asks too much</dt><dd id="rAsk">-</dd></div>
+        <div><dt>Arm follows swarm within</dt><dd id="rTrack">-</dd></div>
+        <div><dt>Furthest behind</dt><dd id="rWorst">-</dd></div>
+        <div><dt>Fastest joint</dt><dd id="rSpeed">-</dd></div>
+        <div><dt>Closest two arms get</dt><dd id="rClose">-</dd></div>
+      </dl>
+    </section>
+    <section class="blk"><h2>Planner</h2>
+      <label class="opt"><input autocomplete="off" type="checkbox" id="kPlan" checked>Keep the arms inside their limits</label>
+      <p class="note" id="planNote"></p>
+    </section>
+    <section class="blk"><h2>Errors in this run</h2>
+      <div id="errBox"></div>
+      <div class="btns" style="margin-top:10px"><button class="b" id="bFail" type="button">Try a failing setup</button></div>
+    </section>
+    <section class="blk"><h2>Swarm</h2>
+      <div class="sl"><div class="row"><label for="iTempo">Tempo</label><output id="oTempo"></output></div><input autocomplete="off" id="iTempo" type="range" min="0" max="100" step="5" value="50"></div>
+      <div class="sl"><div class="row"><label for="iCoh">Cohesion</label><output id="oCoh"></output></div><input autocomplete="off" id="iCoh" type="range" min="0" max="100" step="5" value="50"></div>
+      <div class="sl"><div class="row"><label for="iCoup">Flocks pull on each other</label><output id="oCoup"></output></div><input autocomplete="off" id="iCoup" type="range" min="0" max="100" step="5" value="35"></div>
+      <div class="sl"><div class="row"><label for="iSeed">Variation</label><output id="oSeed"></output></div><input autocomplete="off" id="iSeed" type="range" min="1" max="30" step="1" value="5"></div>
+    </section>
+    <section class="blk"><h2>Arms</h2>
+      <div class="sl"><div class="row"><label for="iSp">Distance between arms</label><output id="oSp"></output></div><input autocomplete="off" id="iSp" type="range" min="3.5" max="8" step="0.5" value="5.5"></div>
+      <div class="sl"><div class="row"><label for="iW">Joint speed limit</label><output id="oW"></output></div><input autocomplete="off" id="iW" type="range" min="30" max="180" step="5" value="60"></div>
+      <p class="note">Each arm has three joints: turn, shoulder and elbow. Links of 3.8 m and 3.6 m, turn within 75 degrees either way.</p>
+    </section>
+    <section class="blk" style="border-bottom:0"><h2>Sound and export</h2>
+      <div class="btns"><button class="b" id="bSound" type="button" aria-pressed="false">Sound: off</button><button class="b" id="bCopy" type="button">Copy joint angles (CSV)</button></div>
+      <p class="note" id="copyNote">Sound follows the arms: pitch from tip height, volume from how tight each flock is, stereo from position.</p>
+    </section>
+  </aside>
+</div>
+<footer class="foot"><a href="https://pimbrueren.com" target="_blank" rel="noopener">pimbrueren.com</a><span>&copy; 2026 Pim Brueren</span></footer>
+
+<script id="three">
+/*__THREE__*/
+</script>
+
+<script>
+(function(){
+'use strict';
+var $ = function(id){ return document.getElementById(id); };
+/* browsers restore form values from an earlier visit, so every control goes back to the value written in the page */
+document.querySelectorAll('input').forEach(function(el){
+  if (el.type === 'range') el.value = el.getAttribute('value'); else el.checked = el.defaultChecked;
+});
+
+/* ------------------------------------------------------------------ model */
+var DT = 1/30, NF = 1200, NFL = 3, PER = 14, NA = NFL*PER;
+var L1 = 3.8, L2 = 3.6, SH = 1.2, CLEAR = 0.45;
+var D2R = Math.PI/180;
+var LIM = { yaw:75*D2R, aMin:-20*D2R, aMax:100*D2R, gMin:30*D2R, gMax:166*D2R };
+var FLAGS = [
+  { bit:1, key:'reach', name:'Out of reach', col:'#e11d2e', hex:0xe11d2e, why:'The flock is further away than this arm can stretch, so the arm falls short.' },
+  { bit:2, key:'limit', name:'Joint at its limit', col:'#f08a24', hex:0xf08a24, why:'The flock needs a joint to go past its limit.' },
+  { bit:4, key:'speed', name:'Too fast for the joints', col:'#3b82c4', hex:0x3b82c4, why:'A joint would have to turn faster than its speed limit.' },
+  { bit:8, key:'close', name:'Arms too close', col:'#8b3fc6', hex:0x8b3fc6, why:'Two arms come closer than ' + CLEAR + ' m to each other.' }
+];
+var FCOL = [0x22e6c9, 0xffc83d, 0xff6fb5];
+var FCSS = ['#0f9d8a', '#c28a00', '#d63a8c'];
+
+var P = { tempo:50, coh:50, coup:35, seed:5, sp:5.5, wmax:60, plan:true };
+var sim = null;
+
+function clamp(x, a, b){ return x < a ? a : (x > b ? b : x); }
+function mulberry(a){ return function(){ a |= 0; a = a + 0x6D2B79F5 | 0; var t = Math.imul(a ^ a>>>15, 1 | a); t = t + Math.imul(t ^ t>>>7, 61 | t) ^ t; return ((t ^ t>>>14)>>>0)/4294967296; }; }
+
+/* distance between two 3D segments */
+function segDist(p1, q1, p2, q2){
+  var d1x=q1[0]-p1[0], d1y=q1[1]-p1[1], d1z=q1[2]-p1[2];
+  var d2x=q2[0]-p2[0], d2y=q2[1]-p2[1], d2z=q2[2]-p2[2];
+  var rx=p1[0]-p2[0], ry=p1[1]-p2[1], rz=p1[2]-p2[2];
+  var a=d1x*d1x+d1y*d1y+d1z*d1z, e=d2x*d2x+d2y*d2y+d2z*d2z, f=d2x*rx+d2y*ry+d2z*rz, s, t;
+  var c=d1x*rx+d1y*ry+d1z*rz, b=d1x*d2x+d1y*d2y+d1z*d2z, den=a*e-b*b;
+  s = den > 1e-9 ? clamp((b*f - c*e)/den, 0, 1) : 0;
+  t = (b*s + f)/e;
+  if (t < 0){ t = 0; s = clamp(-c/a, 0, 1); } else if (t > 1){ t = 1; s = clamp((b - c)/a, 0, 1); }
+  var cx=(p1[0]+d1x*s)-(p2[0]+d2x*t), cy=(p1[1]+d1y*s)-(p2[1]+d2y*t), cz=(p1[2]+d1z*s)-(p2[2]+d2z*t);
+  return Math.sqrt(cx*cx+cy*cy+cz*cz);
+}
+
+/* one arm: shoulder at (bx, SH, 0), faces +z. Joints: yaw, shoulder pitch a, elbow interior angle g */
+function ik(bx, D){
+  var dx = D[0]-bx, dy = D[1]-SH, dz = D[2];
+  var yaw = Math.atan2(dx, dz), r = Math.sqrt(dx*dx + dz*dz), d = Math.sqrt(r*r + dy*dy);
+  var dmax = L1 + L2 - 0.01, dmin = Math.abs(L1 - L2) + 0.05;
+  var out = d > dmax || d < dmin;
+  var dd = clamp(d, dmin, dmax);
+  var g = Math.acos(clamp((L1*L1 + L2*L2 - dd*dd)/(2*L1*L2), -1, 1));
+  var a = Math.atan2(dy, r) + Math.acos(clamp((L1*L1 + dd*dd - L2*L2)/(2*L1*dd), -1, 1));
+  return { yaw:yaw, a:a, g:g, out:out };
+}
+function fk(bx, yaw, a, g, E, T){
+  var ux = Math.sin(yaw), uz = Math.cos(yaw), phi = a - (Math.PI - g);
+  E[0] = bx + ux*L1*Math.cos(a); E[1] = SH + L1*Math.sin(a); E[2] = uz*L1*Math.cos(a);
+  T[0] = E[0] + ux*L2*Math.cos(phi); T[1] = E[1] + L2*Math.sin(phi); T[2] = E[2] + uz*L2*Math.cos(phi);
+}
+function overLimit(q){
+  var e = 1e-5;
+  return Math.abs(q.yaw) > LIM.yaw + e || q.a < LIM.aMin - e || q.a > LIM.aMax + e || q.g < LIM.gMin - e || q.g > LIM.gMax + e;
+}
+
+function runSim(){
+  var rnd = mulberry(P.seed*7919 + 11);
+  var sp = P.sp, W = 1.8*sp + 0.8;
+  var xmin = -W, xmax = W, ymin = 0.9, ymax = 5.6, zmin = 1.8, zmax = 6.2;
+  var om = 0.25 + 0.9*P.tempo/100;
+  var kLead = 1.5, kCoh = 0.3 + 3.2*P.coh/100, kAli = 0.6, kSep = 0.9, kCoup = 1.8*P.coup/100, drag = 1.4, vmax = 9;
+  var px = new Float64Array(NA), py = new Float64Array(NA), pz = new Float64Array(NA);
+  var vx = new Float64Array(NA), vy = new Float64Array(NA), vz = new Float64Array(NA);
+  var cen = new Float32Array(NF*NFL*3), tight = new Float32Array(NF*NFL), pos = new Float32Array(NF*NA*3);
+  function leader(f, t){
+    var ph = f*2.094;
+    return [ (f-1)*sp + 0.72*sp*Math.sin(om*t + ph), 3.0 + 1.2*Math.sin(1.3*om*t + ph*1.7), 4.0 + 1.0*Math.sin(0.8*om*t + ph*0.6 + 1) ];
+  }
+  var f, i, j, k;
+  for (i = 0; i < NA; i++){ f = (i/PER)|0; var l0 = leader(f, 0);
+    px[i] = l0[0] + (rnd()-0.5)*2.4; py[i] = l0[1] + (rnd()-0.5)*2.4; pz[i] = l0[2] + (rnd()-0.5)*2.4;
+    vx[i] = (rnd()-0.5)*2; vy[i] = (rnd()-0.5)*2; vz[i] = (rnd()-0.5)*2; }
+  var cx = [0,0,0], cy = [0,0,0], cz = [0,0,0], avx = [0,0,0], avy = [0,0,0], avz = [0,0,0];
+  for (k = 0; k < NF; k++){
+    var t = k*DT;
+    for (f = 0; f < NFL; f++){
+      var sx=0, sy=0, sz=0, wx=0, wy=0, wz=0;
+      for (j = f*PER; j < (f+1)*PER; j++){ sx += px[j]; sy += py[j]; sz += pz[j]; wx += vx[j]; wy += vy[j]; wz += vz[j]; }
+      cx[f] = sx/PER; cy[f] = sy/PER; cz[f] = sz/PER; avx[f] = wx/PER; avy[f] = wy/PER; avz[f] = wz/PER;
+      cen[(k*NFL+f)*3] = cx[f]; cen[(k*NFL+f)*3+1] = cy[f]; cen[(k*NFL+f)*3+2] = cz[f];
+      var td = 0;
+      for (j = f*PER; j < (f+1)*PER; j++){ var ex = px[j]-cx[f], ey = py[j]-cy[f], ez = pz[j]-cz[f]; td += Math.sqrt(ex*ex + ey*ey + ez*ez); }
+      tight[k*NFL+f] = td/PER;
+    }
+    for (i = 0; i < NA; i++){ pos[(k*NA+i)*3] = px[i]; pos[(k*NA+i)*3+1] = py[i]; pos[(k*NA+i)*3+2] = pz[i]; }
+    var lead = [leader(0, t), leader(1, t), leader(2, t)];
+    for (i = 0; i < NA; i++){
+      f = (i/PER)|0; var g2 = (f+1)%NFL, ld = lead[f];
+      var ax = kLead*(ld[0]-px[i]) + kCoh*(cx[f]-px[i]) + kAli*(avx[f]-vx[i]) + kCoup*(cx[g2]-px[i]);
+      var ay = kLead*(ld[1]-py[i]) + kCoh*(cy[f]-py[i]) + kAli*(avy[f]-vy[i]) + kCoup*(cy[g2]-py[i]);
+      var az = kLead*(ld[2]-pz[i]) + kCoh*(cz[f]-pz[i]) + kAli*(avz[f]-vz[i]) + kCoup*(cz[g2]-pz[i]);
+      for (j = 0; j < NA; j++){ if (j === i) continue;
+        var dx = px[i]-px[j], dy = py[i]-py[j], dz = pz[i]-pz[j], d2 = dx*dx + dy*dy + dz*dz;
+        if (d2 < 0.49){ var d = Math.sqrt(d2) + 1e-3, w = kSep*(1 - d/0.7)*6/d; ax += dx*w; ay += dy*w; az += dz*w; } }
+      if (px[i] < xmin+0.8) ax += (xmin+0.8-px[i])*4; if (px[i] > xmax-0.8) ax -= (px[i]-xmax+0.8)*4;
+      if (py[i] < ymin+0.5) ay += (ymin+0.5-py[i])*4; if (py[i] > ymax-0.5) ay -= (py[i]-ymax+0.5)*4;
+      if (pz[i] < zmin+0.5) az += (zmin+0.5-pz[i])*4; if (pz[i] > zmax-0.5) az -= (pz[i]-zmax+0.5)*4;
+      vx[i] += (ax - drag*vx[i])*DT; vy[i] += (ay - drag*vy[i])*DT; vz[i] += (az - drag*vz[i])*DT;
+      var vs = Math.sqrt(vx[i]*vx[i] + vy[i]*vy[i] + vz[i]*vz[i]);
+      if (vs > vmax){ var m = vmax/vs; vx[i] *= m; vy[i] *= m; vz[i] *= m; }
+    }
+    for (i = 0; i < NA; i++){ px[i] = clamp(px[i] + vx[i]*DT, xmin, xmax); py[i] = clamp(py[i] + vy[i]*DT, ymin, ymax); pz[i] = clamp(pz[i] + vz[i]*DT, zmin, zmax); }
+  }
+
+  /* arms */
+  var base = [-sp, 0, sp];
+  var act = new Float32Array(NF*9), dem = new Float32Array(NF*9);
+  var fa = new Uint8Array(NF*3), fd = new Uint8Array(NF*3);
+  var spA = new Float32Array(NF*3), spD = new Float32Array(NF*3), err = new Float32Array(NF*3);
+  var minA = new Float32Array(NF), minDm = new Float32Array(NF);
+  var qa = [null, null, null], qdPrev = [null, null, null], qaPrev = [null, null, null];
+  var wlim = P.wmax*D2R*DT;
+  var E = [[0,0,0],[0,0,0],[0,0,0]], T = [[0,0,0],[0,0,0],[0,0,0]], Ed = [[0,0,0],[0,0,0],[0,0,0]], Td = [[0,0,0],[0,0,0],[0,0,0]];
+  var S = [[base[0],SH,0],[base[1],SH,0],[base[2],SH,0]];
+  function speedOf(q, p){ if (!p) return 0; return Math.max(Math.abs(q.yaw-p.yaw), Math.abs(q.a-p.a), Math.abs(q.g-p.g))/DT/D2R; }
+  for (k = 0; k < NF; k++){
+    var Dv = [], Pv = [];
+    for (i = 0; i < NFL; i++) Dv.push([cen[(k*NFL+i)*3], cen[(k*NFL+i)*3+1], cen[(k*NFL+i)*3+2]]);
+    if (P.plan){
+      /* planner: targets stay near their own arm, keep their order and a minimum gap sideways, stay inside reach */
+      for (i = 0; i < NFL; i++) Pv.push([clamp(Dv[i][0], base[i] - 1.0*sp, base[i] + 1.0*sp), Dv[i][1], Dv[i][2]]);
+      var gap = 0.4*sp, pr, pa;
+      for (pr = 0; pr < 3; pr++) for (pa = 0; pa < 2; pa++){
+        if (Pv[pa+1][0] - Pv[pa][0] < gap){ var mid = (Pv[pa][0] + Pv[pa+1][0])/2; Pv[pa][0] = mid - gap/2; Pv[pa+1][0] = mid + gap/2; }
+      }
+      for (i = 0; i < NFL; i++){
+        var vx2 = Pv[i][0]-base[i], vy2 = Pv[i][1]-SH, vz2 = Pv[i][2], dl = Math.sqrt(vx2*vx2 + vy2*vy2 + vz2*vz2), dmx = (L1+L2)*0.95, dmn = Math.abs(L1-L2)+0.4;
+        if (dl > dmx){ var s1 = dmx/dl; Pv[i] = [base[i]+vx2*s1, SH+vy2*s1, vz2*s1]; }
+        else if (dl < dmn){ var s2 = dmn/dl; Pv[i] = [base[i]+vx2*s2, SH+vy2*s2, vz2*s2]; }
+      }
+    }
+    for (i = 0; i < NFL; i++){
+      var D = Dv[i];
+      var qd = ik(base[i], D);
+      var sd = speedOf(qd, qdPrev[i]);
+      var flagD = (qd.out ? 1 : 0) | (overLimit(qd) ? 2 : 0) | (sd > P.wmax*1.02 ? 4 : 0);
+      qdPrev[i] = qd;
+      dem[k*9+i*3] = qd.yaw; dem[k*9+i*3+1] = qd.a; dem[k*9+i*3+2] = qd.g;
+      fd[k*3+i] = flagD; spD[k*3+i] = sd;
+      var q, flagA;
+      if (!P.plan){ q = qd; flagA = flagD; spA[k*3+i] = sd; }
+      else {
+        var qc = ik(base[i], Pv[i]);
+        qc.yaw = clamp(qc.yaw, -LIM.yaw, LIM.yaw); qc.a = clamp(qc.a, LIM.aMin, LIM.aMax); qc.g = clamp(qc.g, LIM.gMin, LIM.gMax);
+        if (!qa[i]) qa[i] = { yaw:qc.yaw, a:qc.a, g:qc.g, out:false };
+        else { qa[i] = { yaw:qa[i].yaw + clamp(qc.yaw-qa[i].yaw, -wlim, wlim), a:qa[i].a + clamp(qc.a-qa[i].a, -wlim, wlim), g:qa[i].g + clamp(qc.g-qa[i].g, -wlim, wlim), out:false }; }
+        q = qa[i];
+        var sa = speedOf(q, qaPrev[i]); qaPrev[i] = q; spA[k*3+i] = sa;
+        flagA = (overLimit(q) ? 2 : 0) | (sa > P.wmax*1.02 ? 4 : 0);
+      }
+      act[k*9+i*3] = q.yaw; act[k*9+i*3+1] = q.a; act[k*9+i*3+2] = q.g;
+      fa[k*3+i] = flagA;
+      fk(base[i], q.yaw, q.a, q.g, E[i], T[i]);
+      fk(base[i], qd.yaw, qd.a, qd.g, Ed[i], Td[i]);
+      var ddx = T[i][0]-D[0], ddy = T[i][1]-D[1], ddz = T[i][2]-D[2];
+      err[k*3+i] = Math.sqrt(ddx*ddx + ddy*ddy + ddz*ddz);
+    }
+    var mA = 99, mD = 99;
+    for (i = 0; i < NFL; i++) for (j = i+1; j < NFL; j++){
+      var da = Math.min(segDist(S[i], E[i], S[j], E[j]), segDist(S[i], E[i], E[j], T[j]), segDist(E[i], T[i], S[j], E[j]), segDist(E[i], T[i], E[j], T[j]));
+      var dd2 = Math.min(segDist(S[i], Ed[i], S[j], Ed[j]), segDist(S[i], Ed[i], Ed[j], Td[j]), segDist(Ed[i], Td[i], S[j], Ed[j]), segDist(Ed[i], Td[i], Ed[j], Td[j]));
+      if (da < mA) mA = da; if (dd2 < mD) mD = dd2;
+      if (da < CLEAR){ fa[k*3+i] |= 8; fa[k*3+j] |= 8; }
+      if (dd2 < CLEAR){ fd[k*3+i] |= 8; fd[k*3+j] |= 8; }
+    }
+    minA[k] = mA; minDm[k] = mD;
+  }
+
+  /* summary */
+  var st = { cnt:[0,0,0,0], cntD:[0,0,0,0], anyA:0, anyD:0, run:[null,null,null,null], runD:[null,null,null,null], first:[-1,-1,-1,-1], trackMean:0, trackMax:0, trackMaxFrame:0, peak:0, minClose:99 };
+  var tot = 0;
+  for (var b = 0; b < 4; b++){ st.run[b] = { len:0, start:-1 }; st.runD[b] = { len:0, start:-1 }; }
+  function scan(flags, cnt, runBest){
+    var any = 0;
+    for (var bb = 0; bb < 4; bb++){
+      var cur = 0, curStart = 0, best = 0, bestStart = -1, c = 0;
+      for (var kk = 0; kk < NF; kk++){
+        var on = ((flags[kk*3] | flags[kk*3+1] | flags[kk*3+2]) >> bb) & 1;
+        if (on){ if (!cur) curStart = kk; cur++; c++; if (cur > best){ best = cur; bestStart = curStart; } } else cur = 0;
+      }
+      cnt[bb] = c; runBest[bb].len = best; runBest[bb].start = bestStart;
+    }
+    for (var k3 = 0; k3 < NF; k3++) if (flags[k3*3] | flags[k3*3+1] | flags[k3*3+2]) any++;
+    return any;
+  }
+  st.anyA = scan(fa, st.cnt, st.run); st.anyD = scan(fd, st.cntD, st.runD);
+  for (var b2 = 0; b2 < 4; b2++){
+    for (var kk2 = 0; kk2 < NF; kk2++){ if ((fa[kk2*3] | fa[kk2*3+1] | fa[kk2*3+2]) >> b2 & 1){ st.first[b2] = kk2; break; } }
+  }
+  for (k = 0; k < NF; k++) for (i = 0; i < 3; i++){
+    var e = err[k*3+i]; st.trackMean += e; tot++;
+    if (e > st.trackMax){ st.trackMax = e; st.trackMaxFrame = k; }
+    if (spA[k*3+i] > st.peak) st.peak = spA[k*3+i];
+  }
+  st.trackMean /= tot;
+  for (k = 0; k < NF; k++) if (minA[k] < st.minClose) st.minClose = minA[k];
+  return { cen:cen, tight:tight, pos:pos, act:act, dem:dem, fa:fa, fd:fd, spA:spA, spD:spD, err:err, minA:minA, minDm:minDm, base:base, st:st };
+}
+
+/* ------------------------------------------------------------------ view state */
+var G = { frame:0, playing:false, last:0, dirty:true, az:2.75, pol:1.12, rad:20, tx:0, ty:2.8, tz:3.6, pausedType:[false,false,false,false], sound:false };
+var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion:reduce)').matches;
+
+/* ------------------------------------------------------------------ three.js scene */
+var sheet = $('sheet'), gl = $('gl');
+var renderer = new THREE.WebGLRenderer({ canvas:gl, antialias:true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+var scene = new THREE.Scene();
+scene.background = new THREE.Color(0x070a12);
+scene.fog = new THREE.Fog(0x070a12, 24, 52);
+var camera = new THREE.PerspectiveCamera(42, 1, 0.1, 120);
+scene.add(new THREE.AmbientLight(0x8d9ab8, 0.65));
+var sun = new THREE.DirectionalLight(0xdfe8ff, 0.9); sun.position.set(-6, 12, -8); scene.add(sun);
+var rim = new THREE.DirectionalLight(0x6a86ff, 0.5); rim.position.set(8, 4, 10); scene.add(rim);
+
+function radialTex(){
+  var c = document.createElement('canvas'); c.width = c.height = 64; var x = c.getContext('2d');
+  var g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,1)'); g.addColorStop(0.25, 'rgba(255,255,255,0.55)'); g.addColorStop(1, 'rgba(255,255,255,0)');
+  x.fillStyle = g; x.fillRect(0, 0, 64, 64);
+  var t = new THREE.CanvasTexture(c); return t;
+}
+var glowTex = radialTex();
+
+/* water and quay */
+var water = new THREE.Mesh(new THREE.PlaneGeometry(90, 90), new THREE.MeshBasicMaterial({ color:0x0a1626, transparent:true, opacity:0.9, depthWrite:false }));
+water.renderOrder = -1;
+water.rotation.x = -Math.PI/2; water.position.y = -0.02; scene.add(water);
+var grid = new THREE.GridHelper(60, 60, 0x16253a, 0x0f1b2c); grid.position.y = 0; scene.add(grid);
+var quay = new THREE.Mesh(new THREE.BoxGeometry(40, 0.5, 6), new THREE.MeshStandardMaterial({ color:0x1b2230, roughness:0.8, metalness:0.1 }));
+quay.position.set(0, -0.25, -2.55); scene.add(quay);
+var quayEdge = new THREE.Mesh(new THREE.BoxGeometry(40, 0.06, 0.12), new THREE.MeshBasicMaterial({ color:0x2c3a52 }));
+quayEdge.position.set(0, 0.02, 0.5); scene.add(quayEdge);
+
+/* arms */
+var armMeshes = [];
+var metal = function(){ return new THREE.MeshStandardMaterial({ color:0xb9c1cc, metalness:0.65, roughness:0.38, emissive:0x000000 }); };
+var cylG = new THREE.CylinderGeometry(1, 1, 1, 16);
+var sphG = new THREE.SphereGeometry(1, 16, 12);
+var ringG = new THREE.TorusGeometry(0.7, 0.1, 10, 44);
+var Yaxis = new THREE.Vector3(0, 1, 0), Zaxis = new THREE.Vector3(0, 0, 1);
+function addLink(mat, r){ var m = new THREE.Mesh(cylG, mat); m.userData.r = r; scene.add(m); return m; }
+function addJoint(mat, r){ var m = new THREE.Mesh(sphG, mat); m.scale.setScalar(r); scene.add(m); return m; }
+var BASES = [];
+(function(){
+  for (var i = 0; i < 3; i++){
+    var mat = metal();
+    var a = { mat:mat, ringMat:new THREE.MeshBasicMaterial({ color:FCOL[i] }) };
+    a.col = new THREE.Mesh(cylG, mat); a.col.scale.set(0.5, SH, 0.5); scene.add(a.col);
+    a.plate = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.25, 1.5), new THREE.MeshStandardMaterial({ color:0x2a3445, roughness:0.7, metalness:0.2 })); scene.add(a.plate);
+    a.l1 = addLink(mat, 0.24); a.l2 = addLink(mat, 0.19);
+    a.j0 = addJoint(mat, 0.38); a.j1 = addJoint(mat, 0.3);
+    a.ring = new THREE.Mesh(ringG, a.ringMat); scene.add(a.ring);
+    a.glow = new THREE.Sprite(new THREE.SpriteMaterial({ map:glowTex, color:FCOL[i], transparent:true, blending:THREE.AdditiveBlending, depthWrite:false }));
+    scene.add(a.glow);
+    armMeshes.push(a);
+  }
+})();
+function placeLink(m, p, q){
+  var dx = q[0]-p[0], dy = q[1]-p[1], dz = q[2]-p[2], len = Math.sqrt(dx*dx + dy*dy + dz*dz) || 1e-6;
+  m.position.set((p[0]+q[0])/2, (p[1]+q[1])/2, (p[2]+q[2])/2);
+  m.quaternion.setFromUnitVectors(Yaxis, new THREE.Vector3(dx/len, dy/len, dz/len));
+  m.scale.set(m.userData.r, len, m.userData.r);
+}
+
+/* swarm points, their reflection, centroid markers, trails */
+var agGeom = new THREE.BufferGeometry();
+var agPos = new Float32Array(NA*3), agCol = new Float32Array(NA*3);
+(function(){
+  for (var i = 0; i < NA; i++){ var c = new THREE.Color(FCOL[(i/PER)|0]); agCol[i*3] = c.r; agCol[i*3+1] = c.g; agCol[i*3+2] = c.b; }
+  agGeom.setAttribute('position', new THREE.BufferAttribute(agPos, 3).setUsage(THREE.DynamicDrawUsage));
+  agGeom.setAttribute('color', new THREE.BufferAttribute(agCol, 3));
+})();
+var agMat = new THREE.PointsMaterial({ size:1.05, map:glowTex, vertexColors:true, transparent:true, blending:THREE.AdditiveBlending, depthWrite:false, sizeAttenuation:true });
+var agPts = new THREE.Points(agGeom, agMat); agPts.frustumCulled = false; scene.add(agPts);
+var agRefl = new THREE.Points(agGeom, new THREE.PointsMaterial({ size:0.85, map:glowTex, vertexColors:true, transparent:true, opacity:0.22, blending:THREE.AdditiveBlending, depthWrite:false, sizeAttenuation:true }));
+agRefl.scale.y = -1; agRefl.frustumCulled = false; scene.add(agRefl);
+
+var TR = 90, trails = [], marks = [], links = [];
+(function(){
+  for (var f = 0; f < 3; f++){
+    var g = new THREE.BufferGeometry(); var p = new Float32Array(TR*3), c = new Float32Array(TR*3);
+    var col = new THREE.Color(FCOL[f]);
+    for (var j = 0; j < TR; j++){ var s = Math.pow(j/(TR-1), 1.6); c[j*3] = col.r*s; c[j*3+1] = col.g*s; c[j*3+2] = col.b*s; }
+    g.setAttribute('position', new THREE.BufferAttribute(p, 3).setUsage(THREE.DynamicDrawUsage)); g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+    var ln = new THREE.Line(g, new THREE.LineBasicMaterial({ vertexColors:true, transparent:true, blending:THREE.AdditiveBlending, depthWrite:false }));
+    ln.frustumCulled = false; scene.add(ln); trails.push({ line:ln, pos:p });
+    var mk = new THREE.Mesh(new THREE.OctahedronGeometry(0.2), new THREE.MeshBasicMaterial({ color:FCOL[f], wireframe:true })); scene.add(mk); marks.push(mk);
+    var lg = new THREE.BufferGeometry(); var lp = new Float32Array(6);
+    lg.setAttribute('position', new THREE.BufferAttribute(lp, 3).setUsage(THREE.DynamicDrawUsage));
+    var ll = new THREE.Line(lg, new THREE.LineBasicMaterial({ color:0xffffff, transparent:true, opacity:0.5 })); ll.frustumCulled = false; scene.add(ll); links.push({ line:ll, pos:lp });
+  }
+})();
+
+var Ev = [[0,0,0],[0,0,0],[0,0,0]], Tv = [[0,0,0],[0,0,0],[0,0,0]], Sv = [[0,0,0],[0,0,0],[0,0,0]];
+var curState = null;
+
+function lerpf(a, b, t){ return a + (b-a)*t; }
+function updateScene(fr){
+  var k = Math.min(NF-1, Math.floor(fr)), k2 = Math.min(NF-1, k+1), al = fr - k;
+  var i, j;
+  for (i = 0; i < NA*3; i++) agPos[i] = lerpf(sim.pos[k*NA*3+i], sim.pos[k2*NA*3+i], al);
+  agGeom.attributes.position.needsUpdate = true;
+  var worstFlag = 0, tipInfo = [];
+  for (i = 0; i < 3; i++){
+    var a = armMeshes[i], bx = sim.base[i];
+    var yaw = lerpf(sim.act[k*9+i*3], sim.act[k2*9+i*3], al), pa = lerpf(sim.act[k*9+i*3+1], sim.act[k2*9+i*3+1], al), g = lerpf(sim.act[k*9+i*3+2], sim.act[k2*9+i*3+2], al);
+    fk(bx, yaw, pa, g, Ev[i], Tv[i]);
+    Sv[i][0] = bx; Sv[i][1] = SH; Sv[i][2] = 0;
+    a.col.position.set(bx, SH/2, 0); a.plate.position.set(bx, 0.125, 0);
+    a.j0.position.set(bx, SH, 0); a.j1.position.set(Ev[i][0], Ev[i][1], Ev[i][2]);
+    placeLink(a.l1, Sv[i], Ev[i]); placeLink(a.l2, Ev[i], Tv[i]);
+    var dx = Tv[i][0]-Ev[i][0], dy = Tv[i][1]-Ev[i][1], dz = Tv[i][2]-Ev[i][2], dl = Math.sqrt(dx*dx + dy*dy + dz*dz) || 1;
+    a.ring.position.set(Tv[i][0], Tv[i][1], Tv[i][2]);
+    a.ring.quaternion.setFromUnitVectors(Zaxis, new THREE.Vector3(dx/dl, dy/dl, dz/dl));
+    var tt = lerpf(sim.tight[k*3+i], sim.tight[k2*3+i], al), t01 = clamp(1 - (tt - 0.6)/2.0, 0, 1), br = 0.4 + 0.6*t01;
+    a.glow.position.set(Tv[i][0], Tv[i][1], Tv[i][2]); a.glow.scale.setScalar(1.6 + 2.4*t01); a.glow.material.opacity = 0.35 + 0.55*t01;
+    var fl = sim.fa[k*3+i] | sim.fa[k2*3+i];
+    var lowest = 0; for (j = 0; j < 4; j++) if (fl & (1 << j)){ lowest = j+1; break; }
+    if (lowest){ var hx = FLAGS[lowest-1].hex; a.mat.emissive.setHex(hx); a.mat.emissive.multiplyScalar(0.55); a.mat.color.setHex(hx); a.ringMat.color.setHex(hx); }
+    else { a.mat.emissive.setHex(0x000000); a.mat.color.setHex(0xb9c1cc); a.ringMat.color.setHex(FCOL[i]); a.ringMat.color.multiplyScalar(br); }
+    if (lowest && !worstFlag) worstFlag = lowest;
+    var cx = lerpf(sim.cen[(k*3+i)*3], sim.cen[(k2*3+i)*3], al), cy = lerpf(sim.cen[(k*3+i)*3+1], sim.cen[(k2*3+i)*3+1], al), cz = lerpf(sim.cen[(k*3+i)*3+2], sim.cen[(k2*3+i)*3+2], al);
+    marks[i].position.set(cx, cy, cz); marks[i].rotation.y += 0.02;
+    var lp = links[i].pos; lp[0] = Tv[i][0]; lp[1] = Tv[i][1]; lp[2] = Tv[i][2]; lp[3] = cx; lp[4] = cy; lp[5] = cz;
+    links[i].line.geometry.attributes.position.needsUpdate = true;
+    var tp = trails[i].pos;
+    for (j = 0; j < TR; j++){ var kk = Math.max(0, k - (TR-1-j)); tp[j*3] = sim.cen[(kk*3+i)*3]; tp[j*3+1] = sim.cen[(kk*3+i)*3+1]; tp[j*3+2] = sim.cen[(kk*3+i)*3+2]; }
+    trails[i].line.geometry.attributes.position.needsUpdate = true;
+    tipInfo.push({ x:Tv[i][0], y:Tv[i][1], t:t01 });
+  }
+  curState = tipInfo;
+}
+
+function setCamera(){
+  var sp = Math.sin(G.pol);
+  camera.position.set(G.tx + G.rad*Math.sin(G.az)*sp, G.ty + G.rad*Math.cos(G.pol), G.tz + G.rad*Math.cos(G.az)*sp);
+  camera.lookAt(G.tx, G.ty, G.tz);
+}
+function resize(){
+  var w = sheet.clientWidth, h = sheet.clientHeight;
+  renderer.setSize(w, h, false); gl.style.width = w + 'px'; gl.style.height = h + 'px';
+  camera.aspect = w/h; camera.fov = w/h < 1 ? 58 : 42; camera.updateProjectionMatrix(); G.dirty = true;
+}
+function draw(){ setCamera(); renderer.render(scene, camera); }
+
+/* orbit */
+var drag = null;
+gl.addEventListener('pointerdown', function(e){ drag = { x:e.clientX, y:e.clientY, az:G.az, pol:G.pol }; try { gl.setPointerCapture(e.pointerId); } catch(_){} });
+gl.addEventListener('pointermove', function(e){ if (!drag) return; G.az = drag.az - (e.clientX-drag.x)*0.006; G.pol = clamp(drag.pol - (e.clientY-drag.y)*0.006, 0.25, 1.52); G.dirty = true; });
+function endDrag(){ drag = null; }
+gl.addEventListener('pointerup', endDrag); gl.addEventListener('pointercancel', endDrag);
+gl.addEventListener('wheel', function(e){ e.preventDefault(); G.rad = clamp(G.rad*(1 + Math.sign(e.deltaY)*0.08), 9, 36); G.dirty = true; }, { passive:false });
+gl.addEventListener('keydown', function(e){
+  var m = { ArrowLeft:[-0.1,0], ArrowRight:[0.1,0], ArrowUp:[0,-0.08], ArrowDown:[0,0.08] }[e.key];
+  if (m){ G.az += m[0]; G.pol = clamp(G.pol + m[1], 0.25, 1.52); G.dirty = true; e.preventDefault(); }
+});
+$('bReset').addEventListener('click', function(){ G.az = 2.75; G.pol = 1.12; G.rad = 20; G.dirty = true; });
+
+/* ------------------------------------------------------------------ chart and strip */
+var cv = $('cv'), ctx = cv.getContext('2d'), strip = $('errstrip'), sctx = strip.getContext('2d');
+var PADL = 46, PADR = 10;
+function chartGeom(){ var w = $('cvwrap').clientWidth; return { w:w, h:246, pw:w - PADL - PADR }; }
+function drawChart(){
+  var g = chartGeom(), dpr = Math.min(window.devicePixelRatio || 1, 2);
+  cv.width = Math.round(g.w*dpr); cv.height = Math.round(g.h*dpr); cv.style.width = g.w + 'px'; cv.style.height = g.h + 'px';
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, g.w, g.h);
+  ctx.font = '11px "Helvetica Neue",Helvetica,Arial,sans-serif';
+  var p1 = { y0:18, y1:112 }, p2 = { y0:146, y1:214 };
+  var peak = 0, k, i;
+  for (k = 0; k < NF; k++) for (i = 0; i < 3; i++){ if (sim.spA[k*3+i] > peak) peak = sim.spA[k*3+i]; if (!P.plan && sim.spD[k*3+i] > peak) peak = sim.spD[k*3+i]; }
+  if (P.plan) for (k = 0; k < NF; k++) for (i = 0; i < 3; i++) if (sim.spD[k*3+i] > peak) peak = sim.spD[k*3+i];
+  var raw = Math.max(P.wmax*1.3, Math.min(peak*1.05, P.wmax*4)), steps = [10,20,30,40,50,60,80,100,150,200,300,400], step = 400, si;
+  for (si = 0; si < steps.length; si++) if (steps[si]*4 >= raw){ step = steps[si]; break; }
+  var ymax1 = step*4;
+  var emax = Math.max(2, sim.st.trackMax*1.1);
+  function X(f){ return PADL + f/(NF-1)*g.pw; }
+  function Y1(v){ return p1.y1 - clamp(v/ymax1, 0, 1)*(p1.y1-p1.y0); }
+  function Y2(v){ return p2.y1 - clamp(v/emax, 0, 1)*(p2.y1-p2.y0); }
+  ctx.fillStyle = '#636b73'; ctx.textAlign = 'left'; ctx.fillText('Fastest joint of each arm, degrees per second', PADL, 11);
+  ctx.fillText('Distance from the tip of each arm to its flock, metres', PADL, 140);
+  ctx.strokeStyle = '#e5e8eb'; ctx.lineWidth = 1; ctx.textAlign = 'right';
+  var ticks1 = 4, tk;
+  for (tk = 0; tk <= ticks1; tk++){ var v1 = ymax1*tk/ticks1, y = Math.round(Y1(v1)) + 0.5; ctx.beginPath(); ctx.moveTo(PADL, y); ctx.lineTo(PADL+g.pw, y); ctx.stroke(); ctx.fillStyle = '#636b73'; ctx.fillText(Math.round(v1), PADL-6, y+4); }
+  for (tk = 0; tk <= 2; tk++){ var v2 = emax*tk/2, y2 = Math.round(Y2(v2)) + 0.5; ctx.beginPath(); ctx.moveTo(PADL, y2); ctx.lineTo(PADL+g.pw, y2); ctx.stroke(); ctx.fillStyle = '#636b73'; ctx.fillText(v2.toFixed(1), PADL-6, y2+4); }
+  for (var s = 0; s <= 40; s += 10){ ctx.fillStyle = '#636b73'; ctx.textAlign = s === 0 ? 'left' : (s === 40 ? 'right' : 'center'); ctx.fillText(s + ' s', s === 0 ? PADL : (s === 40 ? PADL + g.pw : X(s/DT)), 240); }
+  /* error bands behind the speed chart: bottom strip per flag */
+  for (i = 0; i < 3; i++){
+    if (P.plan){ ctx.strokeStyle = FCSS[i]; ctx.globalAlpha = 0.28; ctx.setLineDash([3, 3]); ctx.lineWidth = 1; ctx.beginPath();
+      for (k = 0; k < NF; k += 2){ var xx = X(k), yy = Y1(sim.spD[k*3+i]); if (k === 0) ctx.moveTo(xx, yy); else ctx.lineTo(xx, yy); } ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1; }
+    ctx.strokeStyle = FCSS[i]; ctx.lineWidth = 1.5; ctx.beginPath();
+    for (k = 0; k < NF; k += 2){ var x1 = X(k), y1 = Y1(sim.spA[k*3+i]); if (k === 0) ctx.moveTo(x1, y1); else ctx.lineTo(x1, y1); } ctx.stroke();
+    ctx.beginPath();
+    for (k = 0; k < NF; k += 2){ var x3 = X(k), y3 = Y2(sim.err[k*3+i]); if (k === 0) ctx.moveTo(x3, y3); else ctx.lineTo(x3, y3); } ctx.stroke();
+  }
+  ctx.strokeStyle = '#b4232c'; ctx.lineWidth = 1; ctx.setLineDash([5, 4]); ctx.beginPath(); var yl = Math.round(Y1(P.wmax)) + 0.5; ctx.moveTo(PADL, yl); ctx.lineTo(PADL+g.pw, yl); ctx.stroke(); ctx.setLineDash([]);
+  ctx.fillStyle = '#b4232c'; ctx.textAlign = 'right'; ctx.fillText('limit', PADL+g.pw, yl-4);
+  /* error ticks */
+  for (k = 0; k < NF; k++){
+    var m = sim.fa[k*3] | sim.fa[k*3+1] | sim.fa[k*3+2], low = 0;
+    for (var b = 0; b < 4; b++) if (m & (1 << b)){ low = b+1; break; }
+    if (low){ ctx.fillStyle = FLAGS[low-1].col; ctx.fillRect(X(k)-0.5, p2.y1+5, Math.max(1, g.pw/NF + 0.5), 5); }
+  }
+  /* playhead */
+  var xp = X(G.frame); ctx.strokeStyle = '#16181a'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(Math.round(xp)+0.5, 14); ctx.lineTo(Math.round(xp)+0.5, p2.y1+10); ctx.stroke();
+}
+function frameFromChart(e){
+  var r = cv.getBoundingClientRect(), g = chartGeom();
+  return clamp(Math.round((e.clientX - r.left - PADL)/g.pw*(NF-1)), 0, NF-1);
+}
+var cdrag = false;
+cv.addEventListener('pointerdown', function(e){ cdrag = true; try { cv.setPointerCapture(e.pointerId); } catch(_){} setPlaying(false); setFrame(frameFromChart(e)); });
+cv.addEventListener('pointermove', function(e){ if (cdrag) setFrame(frameFromChart(e)); });
+cv.addEventListener('pointerup', function(){ cdrag = false; }); cv.addEventListener('pointercancel', function(){ cdrag = false; });
+
+function drawStrip(){
+  var w = strip.clientWidth || 300, dpr = Math.min(window.devicePixelRatio || 1, 2);
+  strip.width = Math.round(w*dpr); strip.height = Math.round(16*dpr); sctx.setTransform(dpr, 0, 0, dpr, 0, 0); sctx.clearRect(0, 0, w, 16);
+  var k;
+  for (k = 0; k < NF; k++){
+    var x = k/(NF-1)*(w-5) + 2.5, d = sim.fd[k*3] | sim.fd[k*3+1] | sim.fd[k*3+2], a = sim.fa[k*3] | sim.fa[k*3+1] | sim.fa[k*3+2];
+    if (d && P.plan){ sctx.fillStyle = 'rgba(99,107,115,0.45)'; sctx.fillRect(x-0.5, 9, Math.max(1, w/NF + 0.4), 5); }
+    if (a){ var low = 0; for (var b = 0; b < 4; b++) if (a & (1 << b)){ low = b+1; break; } sctx.fillStyle = FLAGS[low-1].col; sctx.fillRect(x-0.5, 1, Math.max(1, w/NF + 0.4), 8); }
+  }
+}
+
+/* ------------------------------------------------------------------ results and controls */
+function fmtT(f){ return (f*DT).toFixed(1) + ' s'; }
+function report(){
+  var st = sim.st, pill = $('pill'), pct = function(n){ return n === 0 ? '0%' : (n/NF*100 < 0.1 ? '<0.1%' : (n/NF*100).toFixed(1) + '%'); };
+  var errs = st.anyA > 0;
+  $('status').textContent = errs ? 'Cannot follow the swarm' : (P.plan ? 'Within all limits' : 'Within all limits');
+  pill.setAttribute('data-s', errs ? 'warn' : 'ok');
+  $('rErr').textContent = pct(st.anyA);
+  $('rAsk').textContent = pct(st.anyD);
+  $('rTrack').textContent = st.trackMean.toFixed(2) + ' m';
+  $('rWorst').textContent = st.trackMax.toFixed(2) + ' m at ' + fmtT(st.trackMaxFrame);
+  $('rSpeed').textContent = Math.round(st.peak) + ' of ' + P.wmax + ' deg/s';
+  $('rClose').textContent = st.minClose.toFixed(2) + ' m';
+  $('vlabel').className = 'vlabel' + (P.plan ? '' : ' off');
+  $('vlabel').innerHTML = P.plan ? '<b>Planner on</b>: arms keep inside their limits' : '<b>Planner off</b>: arms go wherever the flocks go';
+  $('planNote').textContent = P.plan
+    ? 'The planner holds each arm to its own lane, stays inside the reach of the arm, keeps joints inside their limits and turns no faster than the speed limit. The price is that an arm can lag behind its flock.'
+    : 'With the planner off the arms go exactly where their flocks go, however far or fast that is.';
+  renderErrs();
+}
+function renderErrs(){
+  var st = sim.st, box = $('errBox'), html = '', rows = [], b;
+  var useA = st.anyA > 0 || !P.plan;
+  if (st.anyA > 0 || !P.plan){
+    for (b = 0; b < 4; b++) if (st.cnt[b] > 0) rows.push({ b:b, n:st.cnt[b], run:st.run[b] });
+    if (!rows.length) html += '<p class="okline">None. With the planner off the arms would also be fine here.</p>';
+  } else {
+    var any = false; for (b = 0; b < 4; b++) if (st.cntD[b] > 0) any = true;
+    if (any){ html += '<p class="okline">None. These are what the swarm asks of the arms; the planner kept all of it out:</p>'; for (b = 0; b < 4; b++) if (st.cntD[b] > 0) rows.push({ b:b, n:st.cntD[b], run:st.runD[b], dem:true }); }
+    else html += '<p class="okline">None. The swarm stays within what the arms can do, so the planner has nothing to hold back.</p>';
+  }
+  if (rows.length){
+    html += '<ul class="errlist">';
+    rows.forEach(function(r){ var F = FLAGS[r.b];
+      html += '<li><i style="background:' + F.col + (r.dem ? ';opacity:.55' : '') + '"></i><span class="tx">' + F.name + '<small>' + (r.n/NF*100).toFixed(1) + '% of the time, longest stretch ' + (r.run.len*DT).toFixed(1) + ' s</small></span><button class="b" type="button" data-b="' + r.b + '" data-dem="' + (r.dem ? 1 : 0) + '">Show</button></li>'; });
+    html += '</ul>';
+  }
+  box.innerHTML = html;
+  box.querySelectorAll('button').forEach(function(btn){
+    btn.addEventListener('click', function(){ var bb = +btn.getAttribute('data-b'), run = btn.getAttribute('data-dem') === '1' ? sim.st.runD[bb] : sim.st.run[bb]; setPlaying(false); setFrame(Math.max(0, run.start - 6)); });
+  });
+}
+
+function setFrame(f){
+  G.frame = clamp(f, 0, NF-1); $('iT').value = Math.round(G.frame); updT(); G.dirty = true; G.chartDirty = true;
+}
+function updT(){ var el = $('iT'); $('oT').textContent = fmtT(+el.value); el.style.setProperty('--p', (el.value/el.max*100) + '%'); }
+function setPlaying(on){
+  if (on && G.frame >= NF-2) setFrame(0);
+  G.playing = on; G.last = 0; $('bPlay').textContent = on ? 'Pause' : (G.paused ? 'Resume' : 'Play'); if (on){ G.paused = false; $('alert').hidden = true; $('bPlay').textContent = 'Pause'; } G.dirty = true;
+}
+$('bPlay').addEventListener('click', function(){ setPlaying(!G.playing); });
+$('iT').addEventListener('input', function(){ setPlaying(false); G.paused = false; $('alert').hidden = true; $('bPlay').textContent = 'Play'; setFrame(+this.value); });
+
+function recompute(){
+  sim = runSim(); G.pausedType = [false, false, false, false];
+  report(); drawStrip(); G.chartDirty = true; G.dirty = true;
+}
+function bindRange(id, fmt, fn){
+  var el = $(id), out = $('o' + id.slice(1));
+  function upd(){ var v = +el.value; out.textContent = fmt(v); el.style.setProperty('--p', ((v - el.min)/(el.max - el.min)*100) + '%'); }
+  el.addEventListener('input', function(){ upd(); fn(+el.value); recompute(); });
+  upd();
+}
+bindRange('iTempo', function(v){ return v + '%'; }, function(v){ P.tempo = v; });
+bindRange('iCoh', function(v){ return v + '%'; }, function(v){ P.coh = v; });
+bindRange('iCoup', function(v){ return v + '%'; }, function(v){ P.coup = v; });
+bindRange('iSeed', function(v){ return String(v); }, function(v){ P.seed = v; });
+bindRange('iSp', function(v){ return v.toFixed(1) + ' m'; }, function(v){ P.sp = v; });
+bindRange('iW', function(v){ return v + ' deg/s'; }, function(v){ P.wmax = v; });
+$('kPlan').addEventListener('change', function(){ P.plan = this.checked; recompute(); });
+function setSlider(id, v){ var el = $(id); el.value = v; el.dispatchEvent(new Event('input')); }
+$('bFail').addEventListener('click', function(){
+  P.plan = false; $('kPlan').checked = false;
+  P.tempo = 80; P.coup = 60; P.sp = 6; P.wmax = 60;
+  ['iTempo','iCoup','iSp','iW'].forEach(function(id, i){ var el = $(id); el.value = [80, 60, 6, 60][i]; var out = $('o' + id.slice(1)); var v = +el.value; el.style.setProperty('--p', ((v - el.min)/(el.max - el.min)*100) + '%'); out.textContent = { iTempo:v + '%', iCoup:v + '%', iSp:v.toFixed(1) + ' m', iW:v + ' deg/s' }[id]; });
+  recompute(); setPlaying(false); var first = 1e9, b; for (b = 0; b < 4; b++) if (sim.st.first[b] >= 0 && sim.st.first[b] < first) first = sim.st.first[b];
+  setFrame(first < 1e9 ? first + 2 : 0);
+});
+
+/* play loop with pause at the first error of each kind */
+function tick(ts){
+  if (G.playing){
+    if (G.last){
+      var adv = (ts - G.last)/1000/DT, old = G.frame, nf = old + adv;
+      if ($('kPause').checked){
+        for (var f = Math.floor(old) + 1; f <= Math.floor(nf) && f < NF; f++){
+          var m = sim.fa[f*3] | sim.fa[f*3+1] | sim.fa[f*3+2], prev = f > 0 ? (sim.fa[(f-1)*3] | sim.fa[(f-1)*3+1] | sim.fa[(f-1)*3+2]) : 0;
+          for (var b = 0; b < 4; b++) if ((m >> b & 1) && !(prev >> b & 1) && !G.pausedType[b]){
+            G.pausedType[b] = true; G.playing = false; G.paused = true; setFrame(f);
+            $('alert').innerHTML = '<b>' + FLAGS[b].name + '</b> at ' + fmtT(f) + '<span>' + FLAGS[b].why + ' Press Resume to go on.</span>'; $('alert').hidden = false;
+            $('bPlay').textContent = 'Resume'; nf = f; break; }
+          if (!G.playing) break;
+        }
+      }
+      if (G.playing && nf >= NF-1){ nf = 0; G.pausedType = [false, false, false, false]; }
+      if (G.playing || G.paused){ G.frame = nf; $('iT').value = Math.round(nf); updT(); G.dirty = true; G.chartDirty = true; }
+    }
+    G.last = ts;
+  }
+  if (G.chartDirty){ drawChart(); G.chartDirty = false; }
+  if (G.dirty || G.playing){ updateScene(G.frame); draw(); G.dirty = false; updateSound(); }
+  requestAnimationFrame(tick);
+}
+
+/* ------------------------------------------------------------------ sound */
+var AU = null;
+function soundStart(){
+  try {
+    var AC = window.AudioContext || window.webkitAudioContext; if (!AC) return false;
+    if (!AU){
+      var ctxA = new AC(), master = ctxA.createGain(); master.gain.value = 0.6; master.connect(ctxA.destination);
+      AU = { ctx:ctxA, osc:[], gain:[], pan:[] };
+      var types = ['sine', 'triangle', 'sine'], base = [110, 164.81, 220];
+      for (var i = 0; i < 3; i++){
+        var o = ctxA.createOscillator(), g = ctxA.createGain(), p = ctxA.createStereoPanner ? ctxA.createStereoPanner() : null;
+        o.type = types[i]; o.frequency.value = base[i]; g.gain.value = 0; o.connect(g); if (p){ g.connect(p); p.connect(master); } else g.connect(master); o.start();
+        AU.osc.push(o); AU.gain.push(g); AU.pan.push(p);
+      }
+    }
+    if (AU.ctx.state === 'suspended') AU.ctx.resume();
+    return true;
+  } catch(_){ return false; }
+}
+function updateSound(){
+  if (!AU || !curState) return;
+  var now = AU.ctx.currentTime, base = [110, 164.81, 220];
+  for (var i = 0; i < 3; i++){
+    var on = G.sound && G.playing, s = curState[i];
+    var f = base[i]*Math.pow(2, (s.y - 3.5)/5);
+    try {
+      AU.osc[i].frequency.setTargetAtTime(f, now, 0.05);
+      AU.gain[i].gain.setTargetAtTime(on ? 0.04 + 0.12*s.t : 0, now, 0.08);
+      if (AU.pan[i]) AU.pan[i].pan.setTargetAtTime(clamp(s.x/9, -1, 1), now, 0.05);
+    } catch(_){}
+  }
+}
+$('bSound').addEventListener('click', function(){
+  var on = !G.sound;
+  if (on && !soundStart()){ $('copyNote').textContent = 'This browser would not start sound.'; return; }
+  G.sound = on; this.textContent = 'Sound: ' + (on ? 'on' : 'off'); this.setAttribute('aria-pressed', on ? 'true' : 'false'); updateSound();
+});
+
+/* ------------------------------------------------------------------ export */
+$('bCopy').addEventListener('click', function(){
+  var rows = ['time_s,a1_turn_deg,a1_shoulder_deg,a1_elbow_deg,a2_turn_deg,a2_shoulder_deg,a2_elbow_deg,a3_turn_deg,a3_shoulder_deg,a3_elbow_deg'], k, j;
+  for (k = 0; k < NF; k++){ var r = [(k*DT).toFixed(3)]; for (j = 0; j < 9; j++) r.push((sim.act[k*9+j]/D2R).toFixed(2)); rows.push(r.join(',')); }
+  var text = rows.join('\n'), note = $('copyNote'), ok = false;
+  try { if (navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(text).then(function(){ note.textContent = 'Copied 1200 rows, 30 per second, in degrees.'; }, function(){ note.textContent = 'The browser would not copy. Try again after clicking inside the page.'; }); ok = true; } } catch(_){}
+  if (!ok){
+    var ta = document.createElement('textarea'); ta.value = text; ta.style.position = 'fixed'; ta.style.left = '-9999px'; document.body.appendChild(ta); ta.select();
+    try { ok = document.execCommand('copy'); } catch(_){} document.body.removeChild(ta);
+    note.textContent = ok ? 'Copied 1200 rows, 30 per second, in degrees.' : 'The browser would not copy.';
+  }
+});
+
+/* ------------------------------------------------------------------ start */
+window.addEventListener('resize', function(){ resize(); drawChart(); drawStrip(); });
+resize(); updT();
+recompute();
+setFrame(reduceMotion ? 360 : 240);
+window.__swarm = { get sim(){ return sim; }, P:P, G:G, recompute:recompute, setFrame:setFrame, updateScene:updateScene, draw:draw, drawChart:drawChart, stop:function(){ G.stopped = true; } };
+requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
