@@ -451,7 +451,7 @@ var agPts = new THREE.Points(agGeom, agMat); agPts.frustumCulled = false; scene.
 var agRefl = new THREE.Points(agGeom, new THREE.PointsMaterial({ size:0.85, map:glowTex, vertexColors:true, transparent:true, opacity:0.22, blending:THREE.AdditiveBlending, depthWrite:false, sizeAttenuation:true }));
 agRefl.scale.y = -1; agRefl.frustumCulled = false; scene.add(agRefl);
 
-var TR = 90, trails = [], marks = [], links = [];
+var TR = 90, trails = [], marks = [];
 (function(){
   for (var f = 0; f < 3; f++){
     var g = new THREE.BufferGeometry(); var p = new Float32Array(TR*3), c = new Float32Array(TR*3);
@@ -461,9 +461,6 @@ var TR = 90, trails = [], marks = [], links = [];
     var ln = new THREE.Line(g, new THREE.LineBasicMaterial({ vertexColors:true, transparent:true, blending:THREE.AdditiveBlending, depthWrite:false }));
     ln.frustumCulled = false; scene.add(ln); trails.push({ line:ln, pos:p });
     var mk = new THREE.Mesh(new THREE.OctahedronGeometry(0.2), new THREE.MeshBasicMaterial({ color:FCOL[f], wireframe:true })); scene.add(mk); marks.push(mk);
-    var lg = new THREE.BufferGeometry(); var lp = new Float32Array(6);
-    lg.setAttribute('position', new THREE.BufferAttribute(lp, 3).setUsage(THREE.DynamicDrawUsage));
-    var ll = new THREE.Line(lg, new THREE.LineBasicMaterial({ color:0xffffff, transparent:true, opacity:0.5 })); ll.frustumCulled = false; scene.add(ll); links.push({ line:ll, pos:lp });
   }
 })();
 
@@ -505,8 +502,6 @@ function updateScene(fr){
     if (lowest && !worstFlag) worstFlag = lowest;
     var cx = lerpf(sim.cen[(k*3+i)*3], sim.cen[(k2*3+i)*3], al), cy = lerpf(sim.cen[(k*3+i)*3+1], sim.cen[(k2*3+i)*3+1], al), cz = lerpf(sim.cen[(k*3+i)*3+2], sim.cen[(k2*3+i)*3+2], al);
     marks[i].position.set(cx, cy, cz); marks[i].rotation.y += 0.02;
-    var lp = links[i].pos; lp[0] = Tv[i][0]; lp[1] = Tv[i][1]; lp[2] = Tv[i][2]; lp[3] = cx; lp[4] = cy; lp[5] = cz;
-    links[i].line.geometry.attributes.position.needsUpdate = true;
     var tp = trails[i].pos;
     for (j = 0; j < TR; j++){ var kk = Math.max(0, k - (TR-1-j)); tp[j*3] = sim.cen[(kk*3+i)*3]; tp[j*3+1] = sim.cen[(kk*3+i)*3+1]; tp[j*3+2] = sim.cen[(kk*3+i)*3+2]; }
     trails[i].line.geometry.attributes.position.needsUpdate = true;
