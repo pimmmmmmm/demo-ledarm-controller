@@ -242,9 +242,12 @@ function runSim(){
   var px = new Float64Array(NA), py = new Float64Array(NA), pz = new Float64Array(NA);
   var vx = new Float64Array(NA), vy = new Float64Array(NA), vz = new Float64Array(NA);
   var cen = new Float32Array(NF*NFL*3), tight = new Float32Array(NF*NFL), pos = new Float32Array(NF*NA*3);
+  /* each flock wanders on its own random path: three sine waves per axis with random speeds and phases, so nothing repeats in a row */
+  var wp = [];
+  for (var wf = 0; wf < NFL; wf++){ var ax = []; for (var wa = 0; wa < 3; wa++){ var cmp = []; for (var wc = 0; wc < 3; wc++) cmp.push({ fq:0.35 + rnd()*0.9, ph:rnd()*6.283, w:[0.5, 0.3, 0.2][wc] }); ax.push(cmp); } wp.push(ax); }
+  function wander(f, a, t){ var v = 0, c = wp[f][a]; for (var q = 0; q < 3; q++) v += c[q].w*Math.sin(om*c[q].fq*t + c[q].ph); return v; }
   function leader(f, t){
-    var ph = f*2*Math.PI/NFL;
-    return [ (f-(NFL-1)/2)*sp + 0.58*sp*Math.sin(om*t + ph), 3.0 + 1.1*Math.sin(1.3*om*t + ph*1.7), 5.0 + zamp*Math.sin(0.8*om*t + ph*0.6 + 1) ];
+    return [ (f-(NFL-1)/2)*sp + 1.5*sp*wander(f, 0, t), 3.0 + 1.2*wander(f, 1, t), 5.0 + zamp*wander(f, 2, t) ];
   }
   var f, i, j, k;
   for (i = 0; i < NA; i++){ f = (i/PER)|0; var l0 = leader(f, 0);
@@ -470,7 +473,7 @@ quayEdge.position.set(0, 0.02, 0.5); scene.add(quayEdge);
 })();
 
 /* arms */
-var armMeshes = [];
+var armMeshes = [], NLED = 28;
 var metal = function(){ return new THREE.MeshStandardMaterial({ color:0xcfd4da, metalness:0.65, roughness:0.38, emissive:0x000000 }); };
 var cylG = new THREE.CylinderGeometry(1, 1, 1, 16);
 var sphG = new THREE.SphereGeometry(1, 16, 12);
@@ -492,6 +495,10 @@ function addCap(r, len){ var m = new THREE.Mesh(cylG, capMat()); m.userData.r = 
     a.caps = [addCap(0.55, 1.15), addCap(0.5, 1.0), addCap(0.34, 0.7), addCap(0.3, 0.62), addCap(0.28, 0.4)];
     a.turn = addCap(0.55, 0.6);
     a.ring = new THREE.Mesh(ringG, a.ringMat); scene.add(a.ring);
+    a.ledPos = new Float32Array(NLED*3); a.ledCol = new Float32Array(NLED*3);
+    var lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.BufferAttribute(a.ledPos, 3).setUsage(THREE.DynamicDrawUsage)); lg.setAttribute('color', new THREE.BufferAttribute(a.ledCol, 3).setUsage(THREE.DynamicDrawUsage));
+    a.leds = new THREE.Points(lg, new THREE.PointsMaterial({ size:0.62, map:glowTex, vertexColors:true, transparent:true, blending:THREE.AdditiveBlending, depthWrite:false, sizeAttenuation:true }));
+    a.leds.frustumCulled = false; scene.add(a.leds);
     a.tab = new THREE.Mesh(sphG, new THREE.MeshBasicMaterial({ color:0xffffff })); a.tab.scale.setScalar(0.13); scene.add(a.tab);
     a.glow = new THREE.Sprite(new THREE.SpriteMaterial({ map:glowTex, color:FCOL[i], transparent:true, blending:THREE.AdditiveBlending, depthWrite:false }));
     scene.add(a.glow);
@@ -573,7 +580,19 @@ function updateScene(fr){
     var c2 = Math.cos(qq.w2), s2 = Math.sin(qq.w2), e1x = nx*c2 - t1x*s2, e1y = -t1y*s2, e1z = nz*c2 - t1z*s2;
     var e2x = uy*e1z - uz*e1y, e2y = uz*e1x - ux*e1z, e2z = ux*e1y - uy*e1x, c3 = Math.cos(qq.w3), s3 = Math.sin(qq.w3);
     a.tab.position.set(rcx + 0.7*(c3*e1x + s3*e2x), rcy + 0.7*(c3*e1y + s3*e2y), rcz + 0.7*(c3*e1z + s3*e2z));
-    var tt = lerpf(sim.tight[k*NFL+i], sim.tight[k2*NFL+i], al), t01 = clamp(1 - (tt - 0.6)/2.0, 0, 1), br = 0.4 + 0.6*t01;
+    /* the LEDs on the ring: how bright they are follows how fast the flock moves and how tight it is; a chase runs round the ring, faster when the flock is faster */
+    var kp = Math.max(0, k-1), vcx = (sim.cen[(k*NFL+i)*3] - sim.cen[(kp*NFL+i)*3])/DT, vcy = (sim.cen[(k*NFL+i)*3+1] - sim.cen[(kp*NFL+i)*3+1])/DT, vcz = (sim.cen[(k*NFL+i)*3+2] - sim.cen[(kp*NFL+i)*3+2])/DT;
+    var spd = clamp(Math.sqrt(vcx*vcx + vcy*vcy + vcz*vcz)/3.5, 0, 1);
+    var tt0 = lerpf(sim.tight[k*NFL+i], sim.tight[k2*NFL+i], al), tight01 = clamp(1 - (tt0 - 0.6)/2.0, 0, 1);
+    var energy = 0.18 + 0.52*spd + 0.30*tight01, chase = fr*DT*(2.2 + 5*spd) + i*1.7;
+    a.led = { energy:energy, spd:spd };
+    for (var li = 0; li < NLED; li++){
+      var th = qq.w3 + li*6.2832/NLED, ct = Math.cos(th), st2 = Math.sin(th);
+      a.ledPos[li*3] = rcx + 0.7*(ct*e1x + st2*e2x); a.ledPos[li*3+1] = rcy + 0.7*(ct*e1y + st2*e2y); a.ledPos[li*3+2] = rcz + 0.7*(ct*e1z + st2*e2z);
+      var wv = 0.5 + 0.5*Math.sin(li*6.2832/NLED*2 - chase), lb = energy*(0.22 + 0.78*wv*wv);
+      a.ledCol[li*3] = lb; a.ledCol[li*3+1] = lb; a.ledCol[li*3+2] = lb;   /* tinted with the flock colour just below */
+    }
+    var tt = lerpf(sim.tight[k*NFL+i], sim.tight[k2*NFL+i], al), t01 = a.led.energy, br = 0.2 + 0.5*t01;
     a.glow.position.set(rcx, rcy, rcz); a.glow.scale.setScalar(1.6 + 2.4*t01); a.glow.material.opacity = 0.35 + 0.55*t01;
     a.glowR.position.set(rcx, -rcy, rcz); a.glowR.scale.setScalar(1.6 + 2.4*t01); a.glowR.material.opacity = 0.12 + 0.2*t01;
     var fl = sim.fa[k*NFL+i] | sim.fa[k2*NFL+i];
@@ -581,6 +600,10 @@ function updateScene(fr){
     var cm = a.caps.concat([a.turn]);
     if (lowest){ var hx = FLAGS[lowest-1].hex; a.mat.emissive.setHex(hx); a.mat.emissive.multiplyScalar(0.55); a.mat.color.setHex(hx); a.ringMat.color.setHex(hx); cm.forEach(function(c){ c.material.color.setHex(hx); c.material.emissive.setHex(hx); c.material.emissive.multiplyScalar(0.45); }); }
     else { a.mat.emissive.setHex(0x000000); a.mat.color.setHex(0xcfd4da); a.ringMat.color.setHex(FCOL[i]); a.ringMat.color.multiplyScalar(br); cm.forEach(function(c){ c.material.color.setHex(0x2f6fb3); c.material.emissive.setHex(0x000000); }); }
+    var lc = lowest ? new THREE.Color(FLAGS[lowest-1].hex) : new THREE.Color(FCOL[i]), blink = lowest ? (0.55 + 0.45*Math.sin(fr*0.9)) : 1;
+    for (var lj = 0; lj < NLED; lj++){ var lv = a.ledCol[lj*3]*blink; a.ledCol[lj*3] = lc.r*lv*1.25; a.ledCol[lj*3+1] = lc.g*lv*1.25; a.ledCol[lj*3+2] = lc.b*lv*1.25; }
+    a.leds.geometry.attributes.position.needsUpdate = true; a.leds.geometry.attributes.color.needsUpdate = true;
+    a.leds.material.size = 0.45 + 0.35*a.led.energy;
     if (lowest && !worstFlag) worstFlag = lowest;
     var cx = lerpf(sim.cen[(k*NFL+i)*3], sim.cen[(k2*NFL+i)*3], al), cy = lerpf(sim.cen[(k*NFL+i)*3+1], sim.cen[(k2*NFL+i)*3+1], al), cz = lerpf(sim.cen[(k*NFL+i)*3+2], sim.cen[(k2*NFL+i)*3+2], al);
     marks[i].position.set(cx, cy, cz); marks[i].rotation.y += 0.02;
