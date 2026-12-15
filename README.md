@@ -4,7 +4,7 @@ Five flocks of light points drift over a canal. Each flock steers one robot arm 
 
 A prototype by Pim Brueren. Illustrative model, not a real robot.
 
-**Live page:** https://pimmmmmmm.github.io/swarm-arm-planner/
+**Live page:** https://pimmmmmmm.github.io/demo-ledarm-controller/
 
 ## What it does
 
