@@ -17,18 +17,13 @@ h1,h2{margin:0;font-weight:700}
 .bar{display:flex;align-items:baseline;gap:14px;flex-wrap:wrap;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
 .bar h1{font-size:14px}
 .bar span{color:var(--muted)}
-.bar .flag{margin-left:auto;font-size:12px}
 .app{display:grid;grid-template-columns:1fr;grid-template-areas:"view" "trans" "prof" "side";gap:0}
 @media (min-width:900px){.app{grid-template-columns:minmax(0,1fr) 300px;grid-template-areas:"view side" "trans side" "prof side";grid-template-rows:auto auto 1fr;min-height:calc(100vh - 42px)}}
-.viewport{grid-area:view;position:relative;height:clamp(320px,84vw,560px);background:#070a12;border-bottom:1px solid var(--line);overflow:hidden}
-@media (min-width:900px){.viewport{height:clamp(420px,64vh,640px)}}
+.viewport{grid-area:view;position:relative;height:clamp(420px,110vw,640px);background:#070a12;border-bottom:1px solid var(--line);overflow:hidden}
+@media (min-width:900px){.viewport{height:clamp(560px,82vh,980px)}}
 #gl{display:block;position:absolute;left:0;top:0;touch-action:none;cursor:grab;outline:none}
 #gl:active{cursor:grabbing}
 #gl:focus-visible{box-shadow:inset 0 0 0 2px #fff}
-.vlabel{position:absolute;left:12px;top:10px;font-size:12px;color:#c3cbd6;pointer-events:none}
-.vlabel b{color:#fff}
-.vlabel.off b{color:#ff6b73}
-.hint{position:absolute;right:12px;top:10px;margin:0;font-size:12px;color:#8e99a8;pointer-events:none}
 .trans{grid-area:trans;display:flex;align-items:center;gap:14px;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
 .trans .sl{flex:1;margin:0;min-width:0}
 .trans .row{margin-bottom:4px}
@@ -86,18 +81,16 @@ dd{margin:0;font-variant-numeric:tabular-nums;text-align:right}
 .errlist .tx small{display:block;color:var(--muted);font-size:12px}
 .errlist button{padding:3px 9px;font-size:12px}
 .okline{color:var(--muted);margin:0 0 8px}
-@media (max-width:600px){.views .b{padding:3px 7px}.trans{flex-wrap:wrap}.trans .sl{flex:1 1 100%;order:3}.hint{display:none}.bar .flag{margin-left:0}}
+@media (max-width:600px){.views .b{padding:3px 7px}.trans{flex-wrap:wrap}.trans .sl{flex:1 1 100%;order:3}}
 .foot{padding:10px 16px;font-size:12px;color:var(--muted);display:flex;justify-content:space-between;background:var(--panel);border-top:1px solid var(--line)}
 .foot a{color:var(--ink)}
 </style>
 </head>
 <body>
-<header class="bar"><h1>Swarm arm planner</h1><span>Three flocks of light each steer a robot arm, and the planner keeps the arms inside their limits</span><span class="flag">Arms modelled on the UR10e, scaled up</span></header>
+<header class="bar"><h1>Swarm arm planner</h1></header>
 <div class="app">
   <section class="viewport" id="sheet" aria-label="3D viewport">
-    <canvas id="gl" tabindex="0" role="img" aria-label="Three robot arms on a quay, each with a glowing ring, following three flocks of light over the water. Drag to orbit, arrow keys rotate."></canvas>
-    <span class="vlabel" id="vlabel"></span>
-    <p class="hint">Drag to orbit, scroll to zoom</p>
+    <canvas id="gl" tabindex="0" role="img" aria-label="Three robot arms on a quay, each with a glowing ring, following three flocks of light over the water. Drag to orbit, arrow keys rotate. A view cube in the top right corner switches the side you look from."></canvas>
     <div id="alert" role="alert" hidden></div>
     <div class="views" role="group" aria-label="Camera views"><button class="b on" id="bReset" type="button" aria-pressed="true">Overview</button><button class="b" id="bQuay" type="button" aria-pressed="false">From the quay</button><button class="b" id="bBoat" type="button" aria-pressed="false">From a boat</button></div>
   </section>
@@ -613,7 +606,7 @@ function updateScene(fr){
 
 function setCamera(){
   var sp = Math.sin(G.pol);
-  camera.position.set(G.tx + G.rad*Math.sin(G.az)*sp, Math.max(0.6, G.ty + G.rad*Math.cos(G.pol)), G.tz + G.rad*Math.cos(G.az)*sp);
+  camera.position.set(G.tx + G.rad*Math.sin(G.az)*sp, (G.pol < 1.8 ? Math.max(0.6, G.ty + G.rad*Math.cos(G.pol)) : G.ty + G.rad*Math.cos(G.pol)), G.tz + G.rad*Math.cos(G.az)*sp);
   camera.lookAt(G.tx, G.ty, G.tz);
 }
 function resize(){
@@ -621,18 +614,63 @@ function resize(){
   renderer.setSize(w, h, false); gl.style.width = w + 'px'; gl.style.height = h + 'px';
   camera.aspect = w/h; camera.fov = w/h < 1 ? 58 : 42; camera.updateProjectionMatrix(); G.dirty = true;
 }
-function draw(){ setCamera(); renderer.render(scene, camera); }
+function draw(){
+  setCamera(); renderer.render(scene, camera);
+  /* the view cube, drawn in the top right corner with the same direction as the camera */
+  var w = sheet.clientWidth, h = sheet.clientHeight, c = cubeRect();
+  var dx = camera.position.x - G.tx, dy = camera.position.y - G.ty, dz = camera.position.z - G.tz, dl = Math.sqrt(dx*dx + dy*dy + dz*dz) || 1;
+  cubeCam.position.set(dx/dl*5.4, dy/dl*5.4, dz/dl*5.4); cubeCam.lookAt(0, 0, 0); cubeCam.updateMatrixWorld();
+  renderer.autoClear = false; renderer.setScissorTest(true);
+  renderer.setViewport(c.x, h - c.y - c.s, c.s, c.s); renderer.setScissor(c.x, h - c.y - c.s, c.s, c.s);
+  renderer.clearDepth(); renderer.render(cubeScene, cubeCam);
+  renderer.setScissorTest(false); renderer.setViewport(0, 0, w, h); renderer.autoClear = true;
+}
+
+/* view cube: click a face to look from that side, drag it to orbit */
+var cubeScene = new THREE.Scene(), cubeCam = new THREE.PerspectiveCamera(30, 1, 0.1, 30);
+var CFACES = [ { t:'Right', v:'right' }, { t:'Left', v:'left' }, { t:'Top', v:'top' }, { t:'Bottom', v:'bottom' }, { t:'Front', v:'front' }, { t:'Back', v:'back' } ];
+function faceTex(t){
+  var c = document.createElement('canvas'); c.width = c.height = 128; var x = c.getContext('2d');
+  x.fillStyle = '#dde3ec'; x.fillRect(0, 0, 128, 128);
+  x.strokeStyle = '#9aa6b8'; x.lineWidth = 6; x.strokeRect(3, 3, 122, 122);
+  x.fillStyle = '#16181a'; x.font = 'bold 27px "Helvetica Neue",Helvetica,Arial,sans-serif'; x.textAlign = 'center'; x.textBaseline = 'middle'; x.fillText(t, 64, 66);
+  var tx = new THREE.CanvasTexture(c); return tx;
+}
+var cubeMats = CFACES.map(function(f){ return new THREE.MeshBasicMaterial({ map:faceTex(f.t) }); });
+var cube = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.5, 1.5), cubeMats); cubeScene.add(cube);
+cubeScene.add(new THREE.LineSegments(new THREE.EdgesGeometry(cube.geometry), new THREE.LineBasicMaterial({ color:0x39465a })));
+function cubeSize(){ return sheet.clientWidth < 600 ? 84 : 124; }
+function cubeRect(){ var s = cubeSize(); return { x:sheet.clientWidth - s - 12, y:10, s:s }; }
+var cubeRay = new THREE.Raycaster(), cubeHover = -1;
+function cubePick(e){
+  var r = gl.getBoundingClientRect(), c = cubeRect(), px = e.clientX - r.left - c.x, py = e.clientY - r.top - c.y;
+  if (px < 0 || py < 0 || px > c.s || py > c.s) return -2;
+  cubeRay.setFromCamera(new THREE.Vector2(px/c.s*2 - 1, -(py/c.s*2 - 1)), cubeCam);
+  var hit = cubeRay.intersectObject(cube); return hit.length ? hit[0].face.materialIndex : -1;
+}
+function paintCube(){ cubeMats.forEach(function(m, i){ m.color.setHex(i === cubeHover ? 0x8fbaff : 0xffffff); }); }
 
 /* orbit */
 var drag = null;
-gl.addEventListener('pointerdown', function(e){ G.anim = null; drag = { x:e.clientX, y:e.clientY, az:G.az, pol:G.pol }; try { gl.setPointerCapture(e.pointerId); } catch(_){} });
-gl.addEventListener('pointermove', function(e){ if (!drag) return; if (G.view){ G.view = null; Object.keys(VBTN).forEach(function(n){ $(VBTN[n]).classList.remove('on'); $(VBTN[n]).setAttribute('aria-pressed', 'false'); }); } G.az = drag.az - (e.clientX-drag.x)*0.006; G.pol = clamp(drag.pol - (e.clientY-drag.y)*0.006, 0.25, 1.75); G.dirty = true; });
+gl.addEventListener('pointerdown', function(e){ G.anim = null; drag = { x:e.clientX, y:e.clientY, az:G.az, pol:G.pol, moved:false, cube:cubePick(e) >= 0 }; try { gl.setPointerCapture(e.pointerId); } catch(_){} });
+gl.addEventListener('pointermove', function(e){
+  var hv = cubePick(e); if (hv < -1) hv = -1;
+  if (hv !== cubeHover){ cubeHover = hv; paintCube(); gl.style.cursor = hv >= 0 ? 'pointer' : ''; G.dirty = true; }
+  if (!drag) return;
+  if (!drag.moved && Math.abs(e.clientX-drag.x) + Math.abs(e.clientY-drag.y) < 5) return;
+  drag.moved = true;
+  if (G.view){ G.view = null; Object.keys(VBTN).forEach(function(n){ $(VBTN[n]).classList.remove('on'); $(VBTN[n]).setAttribute('aria-pressed', 'false'); }); }
+  G.az = drag.az - (e.clientX-drag.x)*0.006; G.pol = clamp(drag.pol - (e.clientY-drag.y)*0.006, 0.02, 1.75); G.dirty = true;
+});
 function endDrag(){ drag = null; }
-gl.addEventListener('pointerup', endDrag); gl.addEventListener('pointercancel', endDrag);
+gl.addEventListener('pointerup', function(e){
+  if (drag && drag.cube && !drag.moved){ var idx = cubePick(e); if (idx >= 0) setView(CFACES[idx].v); }
+  endDrag();
+}); gl.addEventListener('pointercancel', endDrag);
 gl.addEventListener('wheel', function(e){ e.preventDefault(); G.rad = clamp(G.rad*(1 + Math.sign(e.deltaY)*0.08), 9, 36); G.dirty = true; }, { passive:false });
 gl.addEventListener('keydown', function(e){
   var m = { ArrowLeft:[-0.1,0], ArrowRight:[0.1,0], ArrowUp:[0,-0.08], ArrowDown:[0,0.08] }[e.key];
-  if (m){ G.az += m[0]; G.pol = clamp(G.pol + m[1], 0.25, 1.75); G.dirty = true; e.preventDefault(); }
+  if (m){ G.az += m[0]; G.pol = clamp(G.pol + m[1], 0.02, 1.75); G.dirty = true; e.preventDefault(); }
 });
 /* camera views: from a camera position and a point to look at */
 function viewFrom(c, at){
@@ -644,6 +682,8 @@ var VIEWS = {
   quay:viewFrom([-13.5, 1.7, -6.5], [1.5, 3.6, 3.8]),    /* a visitor standing on the quay, eye height 1.7 m */
   boat:viewFrom([3.5, 1.1, 19.5], [0, 3.6, 3.4])        /* a boat on the water, looking back at the arms */
 };
+var VIEWS2 = { top:{ az:0, pol:0.02 }, bottom:{ az:0, pol:Math.PI - 0.02 }, front:{ az:0, pol:Math.PI/2 }, back:{ az:Math.PI, pol:Math.PI/2 }, right:{ az:Math.PI/2, pol:Math.PI/2 }, left:{ az:-Math.PI/2, pol:Math.PI/2 } };
+Object.keys(VIEWS2).forEach(function(n){ VIEWS[n] = { az:VIEWS2[n].az, pol:VIEWS2[n].pol, rad:23, tx:0, ty:2.8, tz:3.6 }; });
 var VBTN = { over:'bReset', quay:'bQuay', boat:'bBoat' };
 function setView(name, now){
   var to = VIEWS[name], from = { az:G.az, pol:G.pol, rad:G.rad, tx:G.tx, ty:G.ty, tz:G.tz }, k;
@@ -741,8 +781,6 @@ function report(){
   $('rWorst').textContent = st.trackMax.toFixed(2) + ' m at ' + fmtT(st.trackMaxFrame);
   $('rSpeed').textContent = Math.round(st.peak) + '% of its limit';
   $('rClose').textContent = st.minClose.toFixed(2) + ' m';
-  $('vlabel').className = 'vlabel' + (P.plan ? '' : ' off');
-  $('vlabel').innerHTML = P.plan ? '<b>Planner on</b>: arms keep inside their limits' : '<b>Planner off</b>: arms go wherever the flocks go';
   $('planNote').textContent = P.plan
     ? 'The planner keeps each target close to its own arm, in order and a set distance from the next one, inside the reach of the arm. It holds the joints to their limits, keeps wrist 2 clear of its singularity and turns the joints no faster than the speed limit. The price is that an arm can lag behind its flock.'
     : 'With the planner off the arms go exactly where their flocks go, however far or fast that is.';
