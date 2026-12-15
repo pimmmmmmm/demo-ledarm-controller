@@ -63,10 +63,6 @@ dd{margin:0;font-variant-numeric:tabular-nums;text-align:right}
 .b.pri{background:var(--ink);border-color:var(--ink);color:#fff;min-width:118px}
 .b.pri:hover{background:#2c3034}
 .note{margin:10px 0 0;color:var(--muted);font-size:12px}
-#alert{position:absolute;left:12px;bottom:12px;max-width:min(430px,80%);background:#fff;border:1px solid var(--signal);border-left-width:5px;padding:8px 12px;font-size:13px;box-shadow:0 1px 6px rgba(0,0,0,.4);color:var(--ink)}
-#alert[hidden]{display:none}
-#alert b{color:var(--signal)}
-#alert span{display:block;color:var(--muted);font-size:12px;margin-top:2px}
 .views{position:absolute;right:12px;bottom:10px;display:flex;gap:6px}
 .views .b{padding:3px 9px;font-size:12px}
 .views .b.on{background:var(--ink);border-color:#fff;color:#fff}
@@ -81,6 +77,7 @@ dd{margin:0;font-variant-numeric:tabular-nums;text-align:right}
 .errlist .tx small{display:block;color:var(--muted);font-size:12px}
 .errlist button{padding:3px 9px;font-size:12px}
 .okline{color:var(--muted);margin:0 0 8px}
+.note:empty{display:none}
 @media (max-width:600px){.views .b{padding:3px 7px}.trans{flex-wrap:wrap}.trans .sl{flex:1 1 100%;order:3}}
 .foot{padding:10px 16px;font-size:12px;color:var(--muted);display:flex;justify-content:space-between;background:var(--panel);border-top:1px solid var(--line)}
 .foot a{color:var(--ink)}
@@ -91,16 +88,13 @@ dd{margin:0;font-variant-numeric:tabular-nums;text-align:right}
 <div class="app">
   <section class="viewport" id="sheet" aria-label="3D viewport">
     <canvas id="gl" tabindex="0" role="img" aria-label="Three robot arms on a quay, each with a glowing ring, following three flocks of light over the water. Drag to orbit, arrow keys rotate. A view cube in the top right corner switches the side you look from."></canvas>
-    <div id="alert" role="alert" hidden></div>
     <div class="views" role="group" aria-label="Camera views"><button class="b on" id="bReset" type="button" aria-pressed="true">Overview</button><button class="b" id="bQuay" type="button" aria-pressed="false">From the quay</button><button class="b" id="bBoat" type="button" aria-pressed="false">From a boat</button></div>
   </section>
   <section class="trans" aria-label="Playback">
     <button class="b pri" id="bPlay" type="button">Play</button>
     <div class="sl"><div class="row"><label for="iT">Time</label><output id="oT"></output></div><input autocomplete="off" id="iT" type="range" min="0" max="1199" step="1" value="0"><canvas id="errstrip" height="16" aria-hidden="true"></canvas></div>
-    <label class="pause"><input autocomplete="off" type="checkbox" id="kPause" checked>Pause at errors</label>
   </section>
   <section class="profile" id="prof" aria-label="Joint speed and tracking over time">
-    <h2>Over the whole 40 seconds. Click or drag to move through time.</h2>
     <div id="cvwrap"><canvas id="cv" role="img" aria-label="Chart of the fastest joint of each arm against its speed limit, and of the distance between each arm tip and its flock"></canvas></div>
     <div class="legend" id="legend"><span><i class="ln" style="background:#0f9d8a"></i>Arm 1</span><span><i class="ln" style="background:#c28a00"></i>Arm 2</span><span><i class="ln" style="background:#d63a8c"></i>Arm 3</span><span><i style="background:#e11d2e"></i>Out of reach</span><span><i style="background:#f08a24"></i>Joint at its limit</span><span><i style="background:#3b82c4"></i>Too fast for the joints</span><span><i style="background:#8b3fc6"></i>Arms too close</span><span><i style="background:#84cc16"></i>Wrist singularity</span></div>
   </section>
@@ -118,7 +112,6 @@ dd{margin:0;font-variant-numeric:tabular-nums;text-align:right}
     </section>
     <section class="blk"><h2>Planner</h2>
       <label class="opt"><input autocomplete="off" type="checkbox" id="kPlan" checked>Keep the arms inside their limits</label>
-      <p class="note" id="planNote"></p>
     </section>
     <section class="blk"><h2>Errors in this run</h2>
       <div id="errBox"></div>
@@ -133,11 +126,10 @@ dd{margin:0;font-variant-numeric:tabular-nums;text-align:right}
     <section class="blk"><h2>Arms</h2>
       <div class="sl"><div class="row"><label for="iSp">Distance between arms</label><output id="oSp"></output></div><input autocomplete="off" id="iSp" type="range" min="3.5" max="8" step="0.5" value="5.5"></div>
       <div class="sl"><div class="row"><label for="iW">Joint speed limit</label><output id="oW"></output></div><input autocomplete="off" id="iW" type="range" min="20" max="100" step="5" value="50"></div>
-      <p class="note">Arms with the proportions of the Universal Robots UR10e (six joints, 1.3 m reach, joints turn at 120 to 180 degrees per second at full speed), drawn 5.8 times larger. All six joints are solved. Each ring faces forward and leans into the way its flock is moving, which takes wrists 1 and 2. Wrist 3 turns the ring slowly about its own axis, shown by the white tab, only for show. The real arm turns 360 degrees each way; here the working range is limited to keep it off the quay and the water.</p>
     </section>
     <section class="blk" style="border-bottom:0"><h2>Sound and export</h2>
       <div class="btns"><button class="b" id="bSound" type="button" aria-pressed="false">Sound: off</button><button class="b" id="bCopy" type="button">Copy joint angles (CSV)</button></div>
-      <p class="note" id="copyNote">Sound follows the arms: pitch from tip height, volume from how tight each flock is, stereo from position.</p>
+      <p class="note" id="copyNote"></p>
     </section>
   </aside>
 </div>
@@ -775,9 +767,6 @@ function report(){
   $('rWorst').textContent = st.trackMax.toFixed(2) + ' m at ' + fmtT(st.trackMaxFrame);
   $('rSpeed').textContent = Math.round(st.peak) + '% of its limit';
   $('rClose').textContent = st.minClose.toFixed(2) + ' m';
-  $('planNote').textContent = P.plan
-    ? 'The planner keeps each target close to its own arm, in order and a set distance from the next one, inside the reach of the arm. It holds the joints to their limits, keeps wrist 2 clear of its singularity and turns the joints no faster than the speed limit. The price is that an arm can lag behind its flock.'
-    : 'With the planner off the arms go exactly where their flocks go, however far or fast that is.';
   renderErrs();
 }
 function renderErrs(){
@@ -785,11 +774,11 @@ function renderErrs(){
   var useA = st.anyA > 0 || !P.plan;
   if (st.anyA > 0 || !P.plan){
     for (b = 0; b < NB; b++) if (st.cnt[b] > 0) rows.push({ b:b, n:st.cnt[b], run:st.run[b] });
-    if (!rows.length) html += '<p class="okline">None. With the planner off the arms would also be fine here.</p>';
+    if (!rows.length) html += '<p class="okline">None</p>';
   } else {
     var any = false; for (b = 0; b < NB; b++) if (st.cntD[b] > 0) any = true;
-    if (any){ html += '<p class="okline">None. These are what the swarm asks of the arms; the planner kept all of it out:</p>'; for (b = 0; b < NB; b++) if (st.cntD[b] > 0) rows.push({ b:b, n:st.cntD[b], run:st.runD[b], dem:true }); }
-    else html += '<p class="okline">None. The swarm stays within what the arms can do, so the planner has nothing to hold back.</p>';
+    if (any){ html += '<p class="okline">None. The planner held back:</p>'; for (b = 0; b < NB; b++) if (st.cntD[b] > 0) rows.push({ b:b, n:st.cntD[b], run:st.runD[b], dem:true }); }
+    else html += '<p class="okline">None</p>';
   }
   if (rows.length){
     html += '<ul class="errlist">';
@@ -809,10 +798,10 @@ function setFrame(f){
 function updT(){ var el = $('iT'); $('oT').textContent = fmtT(+el.value); el.style.setProperty('--p', (el.value/el.max*100) + '%'); }
 function setPlaying(on){
   if (on && G.frame >= NF-2) setFrame(0);
-  G.playing = on; G.last = 0; $('bPlay').textContent = on ? 'Pause' : (G.paused ? 'Resume' : 'Play'); if (on){ G.paused = false; $('alert').hidden = true; $('bPlay').textContent = 'Pause'; } G.dirty = true;
+  G.playing = on; G.last = 0; $('bPlay').textContent = on ? 'Pause' : (G.paused ? 'Resume' : 'Play'); if (on){ G.paused = false; $('bPlay').textContent = 'Pause'; } G.dirty = true;
 }
 $('bPlay').addEventListener('click', function(){ setPlaying(!G.playing); });
-$('iT').addEventListener('input', function(){ setPlaying(false); G.paused = false; $('alert').hidden = true; $('bPlay').textContent = 'Play'; setFrame(+this.value); });
+$('iT').addEventListener('input', function(){ setPlaying(false); G.paused = false; $('bPlay').textContent = 'Play'; setFrame(+this.value); });
 
 function recompute(){
   sim = runSim(); G.pausedType = [false, false, false, false, false];
@@ -845,16 +834,6 @@ function tick(ts){
   if (G.playing){
     if (G.last){
       var adv = (ts - G.last)/1000/DT, old = G.frame, nf = old + adv;
-      if ($('kPause').checked){
-        for (var f = Math.floor(old) + 1; f <= Math.floor(nf) && f < NF; f++){
-          var m = sim.fa[f*3] | sim.fa[f*3+1] | sim.fa[f*3+2], prev = f > 0 ? (sim.fa[(f-1)*3] | sim.fa[(f-1)*3+1] | sim.fa[(f-1)*3+2]) : 0;
-          for (var b = 0; b < NB; b++) if ((m >> b & 1) && !(prev >> b & 1) && !G.pausedType[b]){
-            G.pausedType[b] = true; G.playing = false; G.paused = true; setFrame(f);
-            $('alert').innerHTML = '<b>' + FLAGS[b].name + '</b> at ' + fmtT(f) + '<span>' + FLAGS[b].why + ' Press Resume to go on.</span>'; $('alert').hidden = false;
-            $('bPlay').textContent = 'Resume'; nf = f; break; }
-          if (!G.playing) break;
-        }
-      }
       if (G.playing && nf >= NF-1){ nf = 0; G.pausedType = [false, false, false, false, false]; }
       if (G.playing || G.paused){ G.frame = nf; $('iT').value = Math.round(nf); updT(); G.dirty = true; G.chartDirty = true; }
     }
