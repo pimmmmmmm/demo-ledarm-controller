@@ -943,7 +943,7 @@ window.addEventListener('resize', function(){ resize(); drawChart(); drawStrip()
 resize(); updT();
 recompute();
 setView('boat', true);
-if (reduceMotion) setFrame(360); else { setFrame(0); setPlaying(true); }
+setFrame(0); setPlaying(true);
 window.__swarm = { get sim(){ return sim; }, P:P, G:G, setView:setView, recompute:recompute, setFrame:setFrame, updateScene:updateScene, draw:draw, drawChart:drawChart, stop:function(){ G.stopped = true; } };
 requestAnimationFrame(tick);
 })();
