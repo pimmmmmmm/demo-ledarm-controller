@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Swarm arm planner</title>
-<meta name="claude:search" content="A prototype by Pim Brueren: three flocks of light points drift over a canal and each flock steers one robot arm with a glowing ring. The page checks whether each arm can follow its flock, flags targets out of reach, joints at their limit, joints that would have to turn too fast and arms that come too close, and has a planner switch that keeps the arms inside their limits. Shows the arms in 3D with joint speed and tracking charts, and can play a drone of sound from the arms. Illustrative model, not a real robot.">
+<meta name="claude:search" content="A prototype by Pim Brueren: three flocks of light points drift over a canal and each flock steers one robot arm with a glowing ring. The page checks whether each arm can follow its flock, flags targets out of reach, joints at their limit, joints that would have to turn too fast, arms that come too close and wrist singularities, and has a planner switch that keeps the arms inside their limits. Six-joint arms with wrist singularity check; shows the arms in 3D from above, from the quay and from a boat, with joint speed and tracking charts, and can play a drone of sound from the arms. Illustrative model, not a real robot.">
 <style>
 /* Plan: the same small CAD tool as the wire path solver and the tile page: white parameter column, hairline rules, system sans, ink and one signal red. The viewport is a dark night canal so the light reads; everything around it stays plain. */
 :root{--ink:#16181a;--muted:#636b73;--line:#d3d7db;--paper:#f4f5f6;--panel:#fff;--signal:#b4232c;--sans:"Helvetica Neue",Helvetica,Arial,sans-serif;color-scheme:light}
@@ -72,7 +72,9 @@ dd{margin:0;font-variant-numeric:tabular-nums;text-align:right}
 #alert[hidden]{display:none}
 #alert b{color:var(--signal)}
 #alert span{display:block;color:var(--muted);font-size:12px;margin-top:2px}
-.rview{position:absolute;right:12px;bottom:10px;padding:3px 9px;font-size:12px}
+.views{position:absolute;right:12px;bottom:10px;display:flex;gap:6px}
+.views .b{padding:3px 9px;font-size:12px}
+.views .b.on{background:var(--ink);border-color:#fff;color:#fff}
 #errstrip{display:block;width:100%;height:16px;margin-top:3px}
 .pause{display:flex;align-items:center;gap:6px;white-space:nowrap;color:var(--muted)}
 .pause input{margin:0;accent-color:var(--ink);width:15px;height:15px}
@@ -84,7 +86,7 @@ dd{margin:0;font-variant-numeric:tabular-nums;text-align:right}
 .errlist .tx small{display:block;color:var(--muted);font-size:12px}
 .errlist button{padding:3px 9px;font-size:12px}
 .okline{color:var(--muted);margin:0 0 8px}
-@media (max-width:600px){.trans{flex-wrap:wrap}.trans .sl{flex:1 1 100%;order:3}.hint{display:none}.bar .flag{margin-left:0}}
+@media (max-width:600px){.views .b{padding:3px 7px}.trans{flex-wrap:wrap}.trans .sl{flex:1 1 100%;order:3}.hint{display:none}.bar .flag{margin-left:0}}
 .foot{padding:10px 16px;font-size:12px;color:var(--muted);display:flex;justify-content:space-between;background:var(--panel);border-top:1px solid var(--line)}
 .foot a{color:var(--ink)}
 </style>
@@ -97,7 +99,7 @@ dd{margin:0;font-variant-numeric:tabular-nums;text-align:right}
     <span class="vlabel" id="vlabel"></span>
     <p class="hint">Drag to orbit, scroll to zoom</p>
     <div id="alert" role="alert" hidden></div>
-    <button class="b rview" id="bReset" type="button">Reset view</button>
+    <div class="views" role="group" aria-label="Camera views"><button class="b on" id="bReset" type="button" aria-pressed="true">Overview</button><button class="b" id="bQuay" type="button" aria-pressed="false">From the quay</button><button class="b" id="bBoat" type="button" aria-pressed="false">From a boat</button></div>
   </section>
   <section class="trans" aria-label="Playback">
     <button class="b pri" id="bPlay" type="button">Play</button>
@@ -107,7 +109,7 @@ dd{margin:0;font-variant-numeric:tabular-nums;text-align:right}
   <section class="profile" id="prof" aria-label="Joint speed and tracking over time">
     <h2>Over the whole 40 seconds. Click or drag to move through time.</h2>
     <div id="cvwrap"><canvas id="cv" role="img" aria-label="Chart of the fastest joint of each arm against its speed limit, and of the distance between each arm tip and its flock"></canvas></div>
-    <div class="legend" id="legend"><span><i class="ln" style="background:#0f9d8a"></i>Arm 1</span><span><i class="ln" style="background:#c28a00"></i>Arm 2</span><span><i class="ln" style="background:#d63a8c"></i>Arm 3</span><span><i style="background:#e11d2e"></i>Out of reach</span><span><i style="background:#f08a24"></i>Joint at its limit</span><span><i style="background:#3b82c4"></i>Too fast for the joints</span><span><i style="background:#8b3fc6"></i>Arms too close</span></div>
+    <div class="legend" id="legend"><span><i class="ln" style="background:#0f9d8a"></i>Arm 1</span><span><i class="ln" style="background:#c28a00"></i>Arm 2</span><span><i class="ln" style="background:#d63a8c"></i>Arm 3</span><span><i style="background:#e11d2e"></i>Out of reach</span><span><i style="background:#f08a24"></i>Joint at its limit</span><span><i style="background:#3b82c4"></i>Too fast for the joints</span><span><i style="background:#8b3fc6"></i>Arms too close</span><span><i style="background:#84cc16"></i>Wrist singularity</span></div>
   </section>
   <aside class="side" aria-label="Parameters and results">
     <section class="blk"><h2>Result</h2>
@@ -138,7 +140,7 @@ dd{margin:0;font-variant-numeric:tabular-nums;text-align:right}
     <section class="blk"><h2>Arms</h2>
       <div class="sl"><div class="row"><label for="iSp">Distance between arms</label><output id="oSp"></output></div><input autocomplete="off" id="iSp" type="range" min="3.5" max="8" step="0.5" value="5.5"></div>
       <div class="sl"><div class="row"><label for="iW">Joint speed limit</label><output id="oW"></output></div><input autocomplete="off" id="iW" type="range" min="20" max="100" step="5" value="50"></div>
-      <p class="note">Arms with the proportions of the Universal Robots UR10e (six joints, 1.3 m reach, joints turn at 120, 120 and 180 degrees per second at full speed), drawn 5.8 times larger. Only turn, shoulder and elbow are solved; the wrist is held straight. The real arm turns 360 degrees each way; here the working range is limited to keep it off the quay and the water.</p>
+      <p class="note">Arms with the proportions of the Universal Robots UR10e (six joints, 1.3 m reach, joints turn at 120 to 180 degrees per second at full speed), drawn 5.8 times larger. All six joints are solved. Each ring faces forward and leans into the way its flock is moving, which takes wrists 1 and 2. Wrist 3 turns the ring slowly about its own axis, shown by the white tab, only for show. The real arm turns 360 degrees each way; here the working range is limited to keep it off the quay and the water.</p>
     </section>
     <section class="blk" style="border-bottom:0"><h2>Sound and export</h2>
       <div class="btns"><button class="b" id="bSound" type="button" aria-pressed="false">Sound: off</button><button class="b" id="bCopy" type="button">Copy joint angles (CSV)</button></div>
@@ -171,15 +173,19 @@ document.querySelectorAll('input').forEach(function(el){
 var DT = 1/30, NF = 1200, NFL = 3, PER = 14, NA = NFL*PER;
 var UR = 5.8; /* the UR10e at 5.8 times its size: upper arm 0.6127 m, forearm 0.57155 m, shoulder height 0.1807 m */
 var L1 = 0.6127*UR, L2 = 0.57155*UR, SH = 0.1807*UR + 0.1, CLEAR = 0.6;
-var WJ = [120, 120, 180]; /* UR10e maximum joint speeds in degrees per second: base, shoulder, elbow */
+var WL1 = 0.1157*UR, WL2 = 0.125*UR; /* wrist 1 to wrist 2, and wrist 2 to the ring (the UR10e has 0.1157 m and 0.0922 m, plus the ring) */
+var WJ = [120, 120, 180, 180, 180, 180]; /* UR10e maximum joint speeds in degrees per second: base, shoulder, elbow, wrist 1, 2, 3 */
+var NB = 5; /* kinds of error */
 var D2R = Math.PI/180;
 /* the real arm turns +/-360 degrees; these are working limits chosen for this set-up so the arm stays clear of the quay and the water */
-var LIM = { yaw:75*D2R, aMin:-20*D2R, aMax:100*D2R, gMin:30*D2R, gMax:166*D2R };
+var LIM = { yaw:75*D2R, aMin:-20*D2R, aMax:100*D2R, gMin:30*D2R, gMax:166*D2R, w1:150*D2R };
+var SING = 80*D2R, W2P = 75*D2R; /* wrist 2 this far from straight counts as a singularity; the planner keeps it inside 75 degrees */
 var FLAGS = [
   { bit:1, key:'reach', name:'Out of reach', col:'#e11d2e', hex:0xe11d2e, why:'The flock is further away than this arm can stretch, so the arm falls short.' },
   { bit:2, key:'limit', name:'Joint at its limit', col:'#f08a24', hex:0xf08a24, why:'The flock needs a joint to go past its working limit, which keeps the arm clear of the quay and the water.' },
   { bit:4, key:'speed', name:'Too fast for the joints', col:'#3b82c4', hex:0x3b82c4, why:'A joint would have to turn faster than its speed limit allows.' },
-  { bit:8, key:'close', name:'Arms too close', col:'#8b3fc6', hex:0x8b3fc6, why:'Two arms come closer than ' + CLEAR + ' m to each other.' }
+  { bit:8, key:'close', name:'Arms too close', col:'#8b3fc6', hex:0x8b3fc6, why:'Two arms come closer than ' + CLEAR + ' m to each other.' },
+  { bit:16, key:'wrist', name:'Wrist singularity', col:'#84cc16', hex:0x84cc16, why:'The ring would have to point along the axis of wrist 1, where wrist 1 and wrist 3 line up and the wrist spins wildly. A real arm slows down or stops here.' }
 ];
 var FCOL = [0x22e6c9, 0xffc83d, 0xff6fb5];
 var FCSS = ['#0f9d8a', '#c28a00', '#d63a8c'];
@@ -204,31 +210,51 @@ function segDist(p1, q1, p2, q2){
   return Math.sqrt(cx*cx+cy*cy+cz*cz);
 }
 
-/* one arm: shoulder at (bx, SH, 0), faces +z. Joints: yaw, shoulder pitch a, elbow interior angle g */
-function ik(bx, D){
-  var dx = D[0]-bx, dy = D[1]-SH, dz = D[2];
-  var yaw = Math.atan2(dx, dz), r = Math.sqrt(dx*dx + dz*dz), d = Math.sqrt(r*r + dy*dy);
+/* one arm: shoulder at (bx, SH, 0), base turns by yaw, then shoulder pitch a, elbow interior angle g, then wrist 1 (w1, same axis as shoulder and elbow),
+   wrist 2 (w2, axis in the arm plane) and wrist 3 (w3, roll about the tool axis). The tool axis u points the ring. */
+function ik(bx, T, u){
+  var px = T[0] - WL2*u[0], py = T[1] - WL2*u[1], pz = T[2] - WL2*u[2];       /* wrist 2 */
+  var yaw = Math.atan2(px - bx, pz), hx = Math.sin(yaw), hz = Math.cos(yaw), nx = Math.cos(yaw), nz = -Math.sin(yaw);
+  var sn = clamp(u[0]*nx + u[2]*nz, -1, 1), w2 = Math.asin(sn);
+  var tx = u[0] - sn*nx, ty = u[1], tz = u[2] - sn*nz, tl = Math.sqrt(tx*tx + ty*ty + tz*tz), th, tv;
+  if (tl < 1e-3){ th = 1; tv = 0; } else { th = (tx*hx + tz*hz)/tl; tv = ty/tl; }
+  var psi = Math.atan2(tv, th);
+  var Wx = px - WL1*th*hx, Wy = py - WL1*tv, Wz = pz - WL1*th*hz;               /* wrist 1 = end of the forearm */
+  var dx = Wx - bx, dy = Wy - SH, dz = Wz, r = dx*hx + dz*hz, d = Math.sqrt(r*r + dy*dy);
   var dmax = L1 + L2 - 0.01, dmin = Math.abs(L1 - L2) + 0.05;
   var out = d > dmax || d < dmin;
   var dd = clamp(d, dmin, dmax);
   var g = Math.acos(clamp((L1*L1 + L2*L2 - dd*dd)/(2*L1*L2), -1, 1));
   var a = Math.atan2(dy, r) + Math.acos(clamp((L1*L1 + dd*dd - L2*L2)/(2*L1*dd), -1, 1));
-  return { yaw:yaw, a:a, g:g, out:out };
+  var phi = a - (Math.PI - g);
+  return { yaw:yaw, a:a, g:g, w1:psi - phi, w2:w2, w3:0, out:out, W:[Wx, Wy, Wz] };
 }
-function fk(bx, yaw, a, g, E, T){
-  var ux = Math.sin(yaw), uz = Math.cos(yaw), phi = a - (Math.PI - g);
-  E[0] = bx + ux*L1*Math.cos(a); E[1] = SH + L1*Math.sin(a); E[2] = uz*L1*Math.cos(a);
-  T[0] = E[0] + ux*L2*Math.cos(phi); T[1] = E[1] + L2*Math.sin(phi); T[2] = E[2] + uz*L2*Math.cos(phi);
+/* forward kinematics: E elbow, W wrist 1, P2 wrist 2, T tip of the ring, U tool axis */
+function fk(bx, q, E, W, P2, T, U){
+  var hx = Math.sin(q.yaw), hz = Math.cos(q.yaw), nx = Math.cos(q.yaw), nz = -Math.sin(q.yaw);
+  var ca = Math.cos(q.a), sa = Math.sin(q.a), phi = q.a - (Math.PI - q.g), cp = Math.cos(phi), sp = Math.sin(phi), psi = phi + q.w1, cs = Math.cos(psi), ss = Math.sin(psi);
+  E[0] = bx + hx*L1*ca; E[1] = SH + L1*sa; E[2] = hz*L1*ca;
+  W[0] = E[0] + hx*L2*cp; W[1] = E[1] + L2*sp; W[2] = E[2] + hz*L2*cp;
+  var t1x = hx*cs, t1y = ss, t1z = hz*cs;
+  P2[0] = W[0] + WL1*t1x; P2[1] = W[1] + WL1*t1y; P2[2] = W[2] + WL1*t1z;
+  var c2 = Math.cos(q.w2), s2 = Math.sin(q.w2), ux = c2*t1x + s2*nx, uy = c2*t1y, uz = c2*t1z + s2*nz;
+  T[0] = P2[0] + WL2*ux; T[1] = P2[1] + WL2*uy; T[2] = P2[2] + WL2*uz;
+  if (U){ U[0] = ux; U[1] = uy; U[2] = uz; }
 }
 function overLimit(q){
   var e = 1e-5;
-  return Math.abs(q.yaw) > LIM.yaw + e || q.a < LIM.aMin - e || q.a > LIM.aMax + e || q.g < LIM.gMin - e || q.g > LIM.gMax + e;
+  return Math.abs(q.yaw) > LIM.yaw + e || q.a < LIM.aMin - e || q.a > LIM.aMax + e || q.g < LIM.gMin - e || q.g > LIM.gMax + e || Math.abs(q.w1) > LIM.w1 + e;
+}
+function polyDist(A, B){
+  var m = 99, i, j, d;
+  for (i = 0; i < 4; i++) for (j = 0; j < 4; j++){ d = segDist(A[i], A[i+1], B[j], B[j+1]); if (d < m) m = d; }
+  return m;
 }
 
 function runSim(){
   var rnd = mulberry(P.seed*7919 + 11);
   var sp = P.sp, W = 1.8*sp + 0.8;
-  var xmin = -W, xmax = W, ymin = 0.9, ymax = 5.4, zmin = 1.8, zmax = 5.6;
+  var xmin = -W, xmax = W, ymin = 0.9, ymax = 5.6, zmin = 3.0, zmax = 6.9;
   var om = 0.25 + 0.9*P.tempo/100;
   var kLead = 1.5, kCoh = 0.3 + 3.2*P.coh/100, kAli = 0.6, kSep = 0.9, kCoup = 1.8*P.coup/100, drag = 1.4, vmax = 9;
   var px = new Float64Array(NA), py = new Float64Array(NA), pz = new Float64Array(NA);
@@ -236,7 +262,7 @@ function runSim(){
   var cen = new Float32Array(NF*NFL*3), tight = new Float32Array(NF*NFL), pos = new Float32Array(NF*NA*3);
   function leader(f, t){
     var ph = f*2.094;
-    return [ (f-1)*sp + 0.58*sp*Math.sin(om*t + ph), 2.8 + 1.1*Math.sin(1.3*om*t + ph*1.7), 3.5 + 0.9*Math.sin(0.8*om*t + ph*0.6 + 1) ];
+    return [ (f-1)*sp + 0.58*sp*Math.sin(om*t + ph), 3.0 + 1.1*Math.sin(1.3*om*t + ph*1.7), 4.8 + 0.9*Math.sin(0.8*om*t + ph*0.6 + 1) ];
   }
   var f, i, j, k;
   for (i = 0; i < NA; i++){ f = (i/PER)|0; var l0 = leader(f, 0);
@@ -275,62 +301,83 @@ function runSim(){
   }
 
   /* arms */
-  var base = [-sp, 0, sp];
-  var act = new Float32Array(NF*9), dem = new Float32Array(NF*9);
+  var base = [-sp, 0, sp], ST = 18;
+  var act = new Float32Array(NF*ST), dem = new Float32Array(NF*ST);
   var fa = new Uint8Array(NF*3), fd = new Uint8Array(NF*3);
   var spA = new Float32Array(NF*3), spD = new Float32Array(NF*3), err = new Float32Array(NF*3);
   var minA = new Float32Array(NF), minDm = new Float32Array(NF);
   var qa = [null, null, null], qdPrev = [null, null, null], qaPrev = [null, null, null];
-  var wl0 = WJ[0]*P.wmax/100*D2R*DT, wl1 = WJ[1]*P.wmax/100*D2R*DT, wl2 = WJ[2]*P.wmax/100*D2R*DT;
-  var E = [[0,0,0],[0,0,0],[0,0,0]], T = [[0,0,0],[0,0,0],[0,0,0]], Ed = [[0,0,0],[0,0,0],[0,0,0]], Td = [[0,0,0],[0,0,0],[0,0,0]];
-  var S = [[base[0],SH,0],[base[1],SH,0],[base[2],SH,0]];
-  function speedOf(q, p){ if (!p) return 0; var f = P.wmax/100; return Math.max(Math.abs(q.yaw-p.yaw)/DT/D2R/(WJ[0]*f), Math.abs(q.a-p.a)/DT/D2R/(WJ[1]*f), Math.abs(q.g-p.g)/DT/D2R/(WJ[2]*f))*100; }
+  var wl = []; for (j = 0; j < 6; j++) wl.push(WJ[j]*P.wmax/100*D2R*DT);
+  function pts(){ return [[0,0,0],[0,0,0],[0,0,0],[0,0,0],[0,0,0]]; }
+  var PA = [pts(), pts(), pts()], PDm = [pts(), pts(), pts()];
+  var vsm = [[0,0,0],[0,0,0],[0,0,0]], LEAN = 0.5;
+  function wrapTo(prev, x){ return x + 2*Math.PI*Math.round((prev - x)/(2*Math.PI)); }
+  function w3At(kk, ii){ return 80*D2R*Math.sin(0.35*kk*DT + ii*2.1); }
+  function speedOf(q, p){
+    if (!p) return 0; var f = P.wmax/100;
+    return Math.max(Math.abs(q.yaw-p.yaw)/(WJ[0]*f), Math.abs(q.a-p.a)/(WJ[1]*f), Math.abs(q.g-p.g)/(WJ[2]*f), Math.abs(q.w1-p.w1)/(WJ[3]*f), Math.abs(q.w2-p.w2)/(WJ[4]*f), Math.abs(q.w3-p.w3)/(WJ[5]*f))/DT/D2R*100;
+  }
+  function store(arr, kk, ii, q){ var o = kk*ST + ii*6; arr[o] = q.yaw; arr[o+1] = q.a; arr[o+2] = q.g; arr[o+3] = q.w1; arr[o+4] = q.w2; arr[o+5] = q.w3; }
   for (k = 0; k < NF; k++){
-    var Dv = [], Pv = [];
-    for (i = 0; i < NFL; i++) Dv.push([cen[(k*NFL+i)*3], cen[(k*NFL+i)*3+1], cen[(k*NFL+i)*3+2]]);
+    var Dv = [], Pv = [], Uv = [];
+    for (i = 0; i < NFL; i++){
+      Dv.push([cen[(k*NFL+i)*3], cen[(k*NFL+i)*3+1], cen[(k*NFL+i)*3+2]]);
+      var kp = Math.max(0, k-1);
+      for (j = 0; j < 3; j++){ var vv = (cen[(k*NFL+i)*3+j] - cen[(kp*NFL+i)*3+j])/DT; vsm[i][j] += (vv - vsm[i][j])*(DT/0.8); }
+      var u0 = LEAN*vsm[i][0], u1 = 0.12 + LEAN*vsm[i][1], u2 = 1 + LEAN*vsm[i][2], ul = Math.sqrt(u0*u0 + u1*u1 + u2*u2);
+      Uv.push([u0/ul, u1/ul, u2/ul]);
+    }
     if (P.plan){
-      /* planner: targets stay near their own arm, keep their order and a minimum gap sideways, stay inside reach */
+      /* planner: targets stay near their own arm, keep their order and a minimum gap sideways, and keep wrist 1 inside the reach of the arm */
       for (i = 0; i < NFL; i++) Pv.push([clamp(Dv[i][0], base[i] - 1.0*sp, base[i] + 1.0*sp), Dv[i][1], Dv[i][2]]);
       var gap = 0.4*sp, pr, pa;
       for (pr = 0; pr < 3; pr++) for (pa = 0; pa < 2; pa++){
         if (Pv[pa+1][0] - Pv[pa][0] < gap){ var mid = (Pv[pa][0] + Pv[pa+1][0])/2; Pv[pa][0] = mid - gap/2; Pv[pa+1][0] = mid + gap/2; }
       }
       for (i = 0; i < NFL; i++){
-        var vx2 = Pv[i][0]-base[i], vy2 = Pv[i][1]-SH, vz2 = Pv[i][2], dl = Math.sqrt(vx2*vx2 + vy2*vy2 + vz2*vz2), dmx = (L1+L2)*0.95, dmn = Math.abs(L1-L2)+0.4;
-        if (dl > dmx){ var s1 = dmx/dl; Pv[i] = [base[i]+vx2*s1, SH+vy2*s1, vz2*s1]; }
-        else if (dl < dmn){ var s2 = dmn/dl; Pv[i] = [base[i]+vx2*s2, SH+vy2*s2, vz2*s2]; }
+        var Wv0 = ik(base[i], Pv[i], Uv[i]).W;
+        var vx2 = Wv0[0]-base[i], vy2 = Wv0[1]-SH, vz2 = Wv0[2], dl = Math.sqrt(vx2*vx2 + vy2*vy2 + vz2*vz2), dmx = (L1+L2)*0.95, dmn = Math.abs(L1-L2)+0.4, sc = 1;
+        if (dl > dmx) sc = dmx/dl; else if (dl < dmn) sc = dmn/dl;
+        if (sc !== 1){ Pv[i] = [Pv[i][0] + vx2*(sc-1), Pv[i][1] + vy2*(sc-1), Pv[i][2] + vz2*(sc-1)]; }
       }
     }
     for (i = 0; i < NFL; i++){
       var D = Dv[i];
-      var qd = ik(base[i], D);
+      var qd = ik(base[i], D, Uv[i]);
+      if (qdPrev[i]) qd.w1 = wrapTo(qdPrev[i].w1, qd.w1);
+      qd.w3 = w3At(k, i);
       var sd = speedOf(qd, qdPrev[i]);
-      var flagD = (qd.out ? 1 : 0) | (overLimit(qd) ? 2 : 0) | (sd > 102 ? 4 : 0);
+      var singD = Math.abs(qd.w2) > SING;
+      var flagD = (qd.out ? 1 : 0) | (overLimit(qd) ? 2 : 0) | (sd > 102 ? 4 : 0) | (singD ? 16 : 0);
       qdPrev[i] = qd;
-      dem[k*9+i*3] = qd.yaw; dem[k*9+i*3+1] = qd.a; dem[k*9+i*3+2] = qd.g;
+      store(dem, k, i, qd);
       fd[k*3+i] = flagD; spD[k*3+i] = sd;
       var q, flagA;
       if (!P.plan){ q = qd; flagA = flagD; spA[k*3+i] = sd; }
       else {
-        var qc = ik(base[i], Pv[i]);
+        var qc = ik(base[i], Pv[i], Uv[i]);
+        if (qa[i]) qc.w1 = wrapTo(qa[i].w1, qc.w1);
         qc.yaw = clamp(qc.yaw, -LIM.yaw, LIM.yaw); qc.a = clamp(qc.a, LIM.aMin, LIM.aMax); qc.g = clamp(qc.g, LIM.gMin, LIM.gMax);
-        if (!qa[i]) qa[i] = { yaw:qc.yaw, a:qc.a, g:qc.g, out:false };
-        else { qa[i] = { yaw:qa[i].yaw + clamp(qc.yaw-qa[i].yaw, -wl0, wl0), a:qa[i].a + clamp(qc.a-qa[i].a, -wl1, wl1), g:qa[i].g + clamp(qc.g-qa[i].g, -wl2, wl2), out:false }; }
+        qc.w1 = clamp(qc.w1, -LIM.w1, LIM.w1); qc.w2 = clamp(qc.w2, -W2P, W2P); qc.w3 = w3At(k, i);
+        if (!qa[i]) qa[i] = { yaw:qc.yaw, a:qc.a, g:qc.g, w1:qc.w1, w2:qc.w2, w3:qc.w3, out:false };
+        else { var o = qa[i]; qa[i] = { yaw:o.yaw + clamp(qc.yaw-o.yaw, -wl[0], wl[0]), a:o.a + clamp(qc.a-o.a, -wl[1], wl[1]), g:o.g + clamp(qc.g-o.g, -wl[2], wl[2]),
+          w1:o.w1 + clamp(qc.w1-o.w1, -wl[3], wl[3]), w2:o.w2 + clamp(qc.w2-o.w2, -wl[4], wl[4]), w3:o.w3 + clamp(qc.w3-o.w3, -wl[5], wl[5]), out:false }; }
         q = qa[i];
         var sa = speedOf(q, qaPrev[i]); qaPrev[i] = q; spA[k*3+i] = sa;
-        flagA = (overLimit(q) ? 2 : 0) | (sa > 102 ? 4 : 0);
+        flagA = (overLimit(q) ? 2 : 0) | (sa > 102 ? 4 : 0) | (Math.abs(q.w2) > SING ? 16 : 0);
       }
-      act[k*9+i*3] = q.yaw; act[k*9+i*3+1] = q.a; act[k*9+i*3+2] = q.g;
+      store(act, k, i, q);
       fa[k*3+i] = flagA;
-      fk(base[i], q.yaw, q.a, q.g, E[i], T[i]);
-      fk(base[i], qd.yaw, qd.a, qd.g, Ed[i], Td[i]);
-      var ddx = T[i][0]-D[0], ddy = T[i][1]-D[1], ddz = T[i][2]-D[2];
+      var pa_ = PA[i], pd_ = PDm[i];
+      pa_[0][0] = base[i]; pa_[0][1] = SH; pa_[0][2] = 0; pd_[0][0] = base[i]; pd_[0][1] = SH; pd_[0][2] = 0;
+      fk(base[i], q, pa_[1], pa_[2], pa_[3], pa_[4]);
+      fk(base[i], qd, pd_[1], pd_[2], pd_[3], pd_[4]);
+      var Tt = pa_[4], ddx = Tt[0]-D[0], ddy = Tt[1]-D[1], ddz = Tt[2]-D[2];
       err[k*3+i] = Math.sqrt(ddx*ddx + ddy*ddy + ddz*ddz);
     }
     var mA = 99, mD = 99;
     for (i = 0; i < NFL; i++) for (j = i+1; j < NFL; j++){
-      var da = Math.min(segDist(S[i], E[i], S[j], E[j]), segDist(S[i], E[i], E[j], T[j]), segDist(E[i], T[i], S[j], E[j]), segDist(E[i], T[i], E[j], T[j]));
-      var dd2 = Math.min(segDist(S[i], Ed[i], S[j], Ed[j]), segDist(S[i], Ed[i], Ed[j], Td[j]), segDist(Ed[i], Td[i], S[j], Ed[j]), segDist(Ed[i], Td[i], Ed[j], Td[j]));
+      var da = polyDist(PA[i], PA[j]), dd2 = polyDist(PDm[i], PDm[j]);
       if (da < mA) mA = da; if (dd2 < mD) mD = dd2;
       if (da < CLEAR){ fa[k*3+i] |= 8; fa[k*3+j] |= 8; }
       if (dd2 < CLEAR){ fd[k*3+i] |= 8; fd[k*3+j] |= 8; }
@@ -339,12 +386,12 @@ function runSim(){
   }
 
   /* summary */
-  var st = { cnt:[0,0,0,0], cntD:[0,0,0,0], anyA:0, anyD:0, run:[null,null,null,null], runD:[null,null,null,null], first:[-1,-1,-1,-1], trackMean:0, trackMax:0, trackMaxFrame:0, peak:0, minClose:99 };
+  var st = { cnt:[0,0,0,0,0], cntD:[0,0,0,0,0], anyA:0, anyD:0, run:[null,null,null,null,null], runD:[null,null,null,null,null], first:[-1,-1,-1,-1,-1], trackMean:0, trackMax:0, trackMaxFrame:0, peak:0, minClose:99 };
   var tot = 0;
-  for (var b = 0; b < 4; b++){ st.run[b] = { len:0, start:-1 }; st.runD[b] = { len:0, start:-1 }; }
+  for (var b = 0; b < NB; b++){ st.run[b] = { len:0, start:-1 }; st.runD[b] = { len:0, start:-1 }; }
   function scan(flags, cnt, runBest){
     var any = 0;
-    for (var bb = 0; bb < 4; bb++){
+    for (var bb = 0; bb < NB; bb++){
       var cur = 0, curStart = 0, best = 0, bestStart = -1, c = 0;
       for (var kk = 0; kk < NF; kk++){
         var on = ((flags[kk*3] | flags[kk*3+1] | flags[kk*3+2]) >> bb) & 1;
@@ -356,7 +403,7 @@ function runSim(){
     return any;
   }
   st.anyA = scan(fa, st.cnt, st.run); st.anyD = scan(fd, st.cntD, st.runD);
-  for (var b2 = 0; b2 < 4; b2++){
+  for (var b2 = 0; b2 < NB; b2++){
     for (var kk2 = 0; kk2 < NF; kk2++){ if ((fa[kk2*3] | fa[kk2*3+1] | fa[kk2*3+2]) >> b2 & 1){ st.first[b2] = kk2; break; } }
   }
   for (k = 0; k < NF; k++) for (i = 0; i < 3; i++){
@@ -370,7 +417,7 @@ function runSim(){
 }
 
 /* ------------------------------------------------------------------ view state */
-var G = { frame:0, playing:false, last:0, dirty:true, az:2.75, pol:1.12, rad:20, tx:0, ty:2.8, tz:3.6, pausedType:[false,false,false,false], sound:false };
+var G = { frame:0, playing:false, last:0, dirty:true, az:2.75, pol:1.12, rad:20, tx:0, ty:2.8, tz:3.6, pausedType:[false,false,false,false,false], sound:false };
 var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion:reduce)').matches;
 
 /* ------------------------------------------------------------------ three.js scene */
@@ -379,7 +426,7 @@ var renderer = new THREE.WebGLRenderer({ canvas:gl, antialias:true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 var scene = new THREE.Scene();
 scene.background = new THREE.Color(0x070a12);
-scene.fog = new THREE.Fog(0x070a12, 24, 52);
+scene.fog = new THREE.Fog(0x070a12, 30, 75);
 var camera = new THREE.PerspectiveCamera(42, 1, 0.1, 120);
 scene.add(new THREE.AmbientLight(0x8d9ab8, 0.65));
 var sun = new THREE.DirectionalLight(0xdfe8ff, 0.9); sun.position.set(-6, 12, -8); scene.add(sun);
@@ -404,6 +451,43 @@ quay.position.set(0, -0.25, -2.55); scene.add(quay);
 var quayEdge = new THREE.Mesh(new THREE.BoxGeometry(40, 0.06, 0.12), new THREE.MeshBasicMaterial({ color:0x2c3a52 }));
 quayEdge.position.set(0, 0.02, 0.5); scene.add(quayEdge);
 
+/* the night around the canal: stars, canal houses on both banks with a few lit windows, quay lamps */
+(function(){
+  var r = mulberry(4242), i;
+  var sg = new THREE.BufferGeometry(), sp2 = new Float32Array(260*3);
+  for (i = 0; i < 260; i++){ var th = r()*Math.PI*2, ph = 0.15 + r()*1.2, R = 95; sp2[i*3] = R*Math.cos(th)*Math.cos(ph); sp2[i*3+1] = R*Math.sin(ph); sp2[i*3+2] = R*Math.sin(th)*Math.cos(ph); }
+  sg.setAttribute('position', new THREE.BufferAttribute(sp2, 3));
+  scene.add(new THREE.Points(sg, new THREE.PointsMaterial({ color:0xaab8d8, size:1.4, sizeAttenuation:false, transparent:true, opacity:0.7, fog:false })));
+  var wc = document.createElement('canvas'); wc.width = 64; wc.height = 128; var wx = wc.getContext('2d');
+  wx.fillStyle = '#0d121c'; wx.fillRect(0, 0, 64, 128);
+  var warm = ['#ffd27a', '#ffe7b0', '#ffbf66', '#9fd0ff'];
+  for (var row = 0; row < 12; row++) for (var col = 0; col < 5; col++){
+    wx.fillStyle = r() < 0.2 ? warm[(r()*warm.length)|0] : '#141b29'; wx.fillRect(5 + col*12, 6 + row*10, 7, 6);
+  }
+  var wtex = new THREE.CanvasTexture(wc); wtex.wrapS = wtex.wrapT = THREE.RepeatWrapping; wtex.magFilter = THREE.NearestFilter;
+  function bank(z, n, hmin, hmax){
+    var x = -34;
+    for (var b = 0; b < n; b++){
+      var w = 3.2 + r()*1.8, h = hmin + r()*(hmax-hmin), t = wtex.clone(); t.needsUpdate = true; t.repeat.set(Math.max(1, Math.round(w/3.2)), Math.max(1, Math.round(h/4.5))); t.offset.set(r(), r());
+      var m = new THREE.Mesh(new THREE.BoxGeometry(w, h, 3.4), new THREE.MeshBasicMaterial({ map:t, color:0x9aa4b6 }));
+      m.position.set(x + w/2, h/2 - 0.3, z); scene.add(m);
+      var gh = new THREE.Mesh(new THREE.BoxGeometry(w*0.55, 1.1, 3.0), new THREE.MeshBasicMaterial({ color:0x0b0f17 })); gh.position.set(x + w/2, h + 0.25, z); scene.add(gh);
+      x += w + 0.12 + r()*0.2; if (x > 34) break;
+    }
+  }
+  bank(31, 20, 7, 12);    /* far bank */
+  bank(-21, 20, 8, 14);   /* behind the quay */
+  var lampX = [-16, 9, 16];
+  var poleG = new THREE.CylinderGeometry(0.06, 0.08, 4.2, 8), poleM = new THREE.MeshBasicMaterial({ color:0x0e131c });
+  var lampMat = new THREE.SpriteMaterial({ map:glowTex, color:0xffc77a, transparent:true, blending:THREE.AdditiveBlending, depthWrite:false, opacity:0.9 });
+  var lampRefl = new THREE.SpriteMaterial({ map:glowTex, color:0xffc77a, transparent:true, blending:THREE.AdditiveBlending, depthWrite:false, opacity:0.25 });
+  lampX.forEach(function(x){
+    var pole = new THREE.Mesh(poleG, poleM); pole.position.set(x, 2.1, -4.4); scene.add(pole);
+    var l = new THREE.Sprite(lampMat); l.position.set(x, 4.35, -4.4); l.scale.setScalar(2.4); scene.add(l);
+    var lr = new THREE.Sprite(lampRefl); lr.position.set(x, -4.35, -4.4); lr.scale.setScalar(2.4); scene.add(lr);
+  });
+})();
+
 /* arms */
 var armMeshes = [];
 var metal = function(){ return new THREE.MeshStandardMaterial({ color:0xcfd4da, metalness:0.65, roughness:0.38, emissive:0x000000 }); };
@@ -422,13 +506,16 @@ function addCap(r, len){ var m = new THREE.Mesh(cylG, capMat()); m.userData.r = 
     var a = { mat:mat, ringMat:new THREE.MeshBasicMaterial({ color:FCOL[i] }), caps:[] };
     a.col = new THREE.Mesh(cylG, mat); a.col.scale.set(0.55, SH, 0.55); scene.add(a.col);
     a.plate = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.25, 1.7), new THREE.MeshStandardMaterial({ color:0x2a3445, roughness:0.7, metalness:0.2 })); scene.add(a.plate);
-    a.l1 = addLink(mat, 0.3); a.l2 = addLink(mat, 0.26);
+    a.l1 = addLink(mat, 0.3); a.l2 = addLink(mat, 0.26); a.l3 = addLink(mat, 0.2); a.l4 = addLink(mat, 0.17);
     /* joint caps in the blue of the real arm: shoulder, elbow, wrist 1, wrist 2, flange */
-    a.caps = [addCap(0.55, 1.15), addCap(0.5, 1.0), addCap(0.34, 0.7), addCap(0.34, 0.7), addCap(0.3, 0.45)];
+    a.caps = [addCap(0.55, 1.15), addCap(0.5, 1.0), addCap(0.34, 0.7), addCap(0.3, 0.62), addCap(0.28, 0.4)];
     a.turn = addCap(0.55, 0.6);
     a.ring = new THREE.Mesh(ringG, a.ringMat); scene.add(a.ring);
+    a.tab = new THREE.Mesh(sphG, new THREE.MeshBasicMaterial({ color:0xffffff })); a.tab.scale.setScalar(0.13); scene.add(a.tab);
     a.glow = new THREE.Sprite(new THREE.SpriteMaterial({ map:glowTex, color:FCOL[i], transparent:true, blending:THREE.AdditiveBlending, depthWrite:false }));
     scene.add(a.glow);
+    a.glowR = new THREE.Sprite(new THREE.SpriteMaterial({ map:glowTex, color:FCOL[i], transparent:true, blending:THREE.AdditiveBlending, depthWrite:false }));
+    scene.add(a.glowR);
     armMeshes.push(a);
   }
 })();
@@ -470,7 +557,7 @@ var TR = 90, trails = [], marks = [];
   }
 })();
 
-var Ev = [[0,0,0],[0,0,0],[0,0,0]], Tv = [[0,0,0],[0,0,0],[0,0,0]], Sv = [[0,0,0],[0,0,0],[0,0,0]];
+var Ev = [[0,0,0],[0,0,0],[0,0,0]], Tv = [[0,0,0],[0,0,0],[0,0,0]], Sv = [[0,0,0],[0,0,0],[0,0,0]], Wv = [[0,0,0],[0,0,0],[0,0,0]], P2v = [[0,0,0],[0,0,0],[0,0,0]], Uv = [[0,0,0],[0,0,0],[0,0,0]];
 var curState = null;
 
 function lerpf(a, b, t){ return a + (b-a)*t; }
@@ -482,26 +569,34 @@ function updateScene(fr){
   var worstFlag = 0, tipInfo = [];
   for (i = 0; i < 3; i++){
     var a = armMeshes[i], bx = sim.base[i];
-    var yaw = lerpf(sim.act[k*9+i*3], sim.act[k2*9+i*3], al), pa = lerpf(sim.act[k*9+i*3+1], sim.act[k2*9+i*3+1], al), g = lerpf(sim.act[k*9+i*3+2], sim.act[k2*9+i*3+2], al);
-    fk(bx, yaw, pa, g, Ev[i], Tv[i]);
+    var qj = [], jj;
+    for (jj = 0; jj < 6; jj++) qj.push(lerpf(sim.act[k*18+i*6+jj], sim.act[k2*18+i*6+jj], al));
+    var qq = { yaw:qj[0], a:qj[1], g:qj[2], w1:qj[3], w2:qj[4], w3:qj[5] };
+    fk(bx, qq, Ev[i], Wv[i], P2v[i], Tv[i], Uv[i]);
     Sv[i][0] = bx; Sv[i][1] = SH; Sv[i][2] = 0;
     a.col.position.set(bx, SH/2, 0); a.plate.position.set(bx, 0.125, 0);
-    placeLink(a.l1, Sv[i], Ev[i]); placeLink(a.l2, Ev[i], Tv[i]);
-    var dx = Tv[i][0]-Ev[i][0], dy = Tv[i][1]-Ev[i][1], dz = Tv[i][2]-Ev[i][2], dl = Math.sqrt(dx*dx + dy*dy + dz*dz) || 1;
-    var ux = dx/dl, uy = dy/dl, uz = dz/dl, nx = Math.cos(yaw), nz = -Math.sin(yaw);
+    var u = Uv[i], ux = u[0], uy = u[1], uz = u[2], nx = Math.cos(qq.yaw), nz = -Math.sin(qq.yaw);
+    var t1x = (P2v[i][0]-Wv[i][0])/WL1, t1y = (P2v[i][1]-Wv[i][1])/WL1, t1z = (P2v[i][2]-Wv[i][2])/WL1;
+    var px = t1y*nz, py = t1z*nx - t1x*nz, pz = -t1y*nx, pl = Math.sqrt(px*px + py*py + pz*pz) || 1;  /* wrist 2 axis = t1 x n */
+    placeLink(a.l1, Sv[i], Ev[i]); placeLink(a.l2, Ev[i], Wv[i]); placeLink(a.l3, Wv[i], P2v[i]); placeLink(a.l4, P2v[i], Tv[i]);
     capAt(a.turn, [bx, SH - 0.35, 0], [0, 1, 0]);
     capAt(a.caps[0], [bx, SH, 0], [nx, 0, nz]);
-    capAt(a.caps[1], [Ev[i][0], Ev[i][1], Ev[i][2]], [nx, 0, nz]);
-    capAt(a.caps[2], [Ev[i][0] + ux*L2*0.82, Ev[i][1] + uy*L2*0.82, Ev[i][2] + uz*L2*0.82], [nx, 0, nz]);
-    var wx = uy*nz, wy = uz*nx - ux*nz, wz = -uy*nx, wl = Math.sqrt(wx*wx + wy*wy + wz*wz) || 1;
-    capAt(a.caps[3], [Ev[i][0] + ux*L2*0.92, Ev[i][1] + uy*L2*0.92, Ev[i][2] + uz*L2*0.92], [wx/wl, wy/wl, wz/wl]);
+    capAt(a.caps[1], Ev[i], [nx, 0, nz]);
+    capAt(a.caps[2], Wv[i], [nx, 0, nz]);
+    capAt(a.caps[3], P2v[i], [px/pl, py/pl, pz/pl]);
     capAt(a.caps[4], [Tv[i][0] - ux*0.2, Tv[i][1] - uy*0.2, Tv[i][2] - uz*0.2], [ux, uy, uz]);
-    a.ring.position.set(Tv[i][0] + ux*0.12, Tv[i][1] + uy*0.12, Tv[i][2] + uz*0.12);
-    a.ring.quaternion.setFromUnitVectors(Zaxis, new THREE.Vector3(dx/dl, dy/dl, dz/dl));
+    var rcx = Tv[i][0] + ux*0.12, rcy = Tv[i][1] + uy*0.12, rcz = Tv[i][2] + uz*0.12;
+    a.ring.position.set(rcx, rcy, rcz);
+    a.ring.quaternion.setFromUnitVectors(Zaxis, new THREE.Vector3(ux, uy, uz));
+    /* wrist 3 turns the ring about its own axis; the white tab shows it. e1 is the flange x axis after wrist 1 and 2 */
+    var c2 = Math.cos(qq.w2), s2 = Math.sin(qq.w2), e1x = nx*c2 - t1x*s2, e1y = -t1y*s2, e1z = nz*c2 - t1z*s2;
+    var e2x = uy*e1z - uz*e1y, e2y = uz*e1x - ux*e1z, e2z = ux*e1y - uy*e1x, c3 = Math.cos(qq.w3), s3 = Math.sin(qq.w3);
+    a.tab.position.set(rcx + 0.7*(c3*e1x + s3*e2x), rcy + 0.7*(c3*e1y + s3*e2y), rcz + 0.7*(c3*e1z + s3*e2z));
     var tt = lerpf(sim.tight[k*3+i], sim.tight[k2*3+i], al), t01 = clamp(1 - (tt - 0.6)/2.0, 0, 1), br = 0.4 + 0.6*t01;
-    a.glow.position.set(Tv[i][0] + ux*0.12, Tv[i][1] + uy*0.12, Tv[i][2] + uz*0.12); a.glow.scale.setScalar(1.6 + 2.4*t01); a.glow.material.opacity = 0.35 + 0.55*t01;
+    a.glow.position.set(rcx, rcy, rcz); a.glow.scale.setScalar(1.6 + 2.4*t01); a.glow.material.opacity = 0.35 + 0.55*t01;
+    a.glowR.position.set(rcx, -rcy, rcz); a.glowR.scale.setScalar(1.6 + 2.4*t01); a.glowR.material.opacity = 0.12 + 0.2*t01;
     var fl = sim.fa[k*3+i] | sim.fa[k2*3+i];
-    var lowest = 0; for (j = 0; j < 4; j++) if (fl & (1 << j)){ lowest = j+1; break; }
+    var lowest = 0; for (j = 0; j < NB; j++) if (fl & (1 << j)){ lowest = j+1; break; }
     var cm = a.caps.concat([a.turn]);
     if (lowest){ var hx = FLAGS[lowest-1].hex; a.mat.emissive.setHex(hx); a.mat.emissive.multiplyScalar(0.55); a.mat.color.setHex(hx); a.ringMat.color.setHex(hx); cm.forEach(function(c){ c.material.color.setHex(hx); c.material.emissive.setHex(hx); c.material.emissive.multiplyScalar(0.45); }); }
     else { a.mat.emissive.setHex(0x000000); a.mat.color.setHex(0xcfd4da); a.ringMat.color.setHex(FCOL[i]); a.ringMat.color.multiplyScalar(br); cm.forEach(function(c){ c.material.color.setHex(0x2f6fb3); c.material.emissive.setHex(0x000000); }); }
@@ -518,7 +613,7 @@ function updateScene(fr){
 
 function setCamera(){
   var sp = Math.sin(G.pol);
-  camera.position.set(G.tx + G.rad*Math.sin(G.az)*sp, G.ty + G.rad*Math.cos(G.pol), G.tz + G.rad*Math.cos(G.az)*sp);
+  camera.position.set(G.tx + G.rad*Math.sin(G.az)*sp, Math.max(0.6, G.ty + G.rad*Math.cos(G.pol)), G.tz + G.rad*Math.cos(G.az)*sp);
   camera.lookAt(G.tx, G.ty, G.tz);
 }
 function resize(){
@@ -530,16 +625,41 @@ function draw(){ setCamera(); renderer.render(scene, camera); }
 
 /* orbit */
 var drag = null;
-gl.addEventListener('pointerdown', function(e){ drag = { x:e.clientX, y:e.clientY, az:G.az, pol:G.pol }; try { gl.setPointerCapture(e.pointerId); } catch(_){} });
-gl.addEventListener('pointermove', function(e){ if (!drag) return; G.az = drag.az - (e.clientX-drag.x)*0.006; G.pol = clamp(drag.pol - (e.clientY-drag.y)*0.006, 0.25, 1.52); G.dirty = true; });
+gl.addEventListener('pointerdown', function(e){ G.anim = null; drag = { x:e.clientX, y:e.clientY, az:G.az, pol:G.pol }; try { gl.setPointerCapture(e.pointerId); } catch(_){} });
+gl.addEventListener('pointermove', function(e){ if (!drag) return; if (G.view){ G.view = null; Object.keys(VBTN).forEach(function(n){ $(VBTN[n]).classList.remove('on'); $(VBTN[n]).setAttribute('aria-pressed', 'false'); }); } G.az = drag.az - (e.clientX-drag.x)*0.006; G.pol = clamp(drag.pol - (e.clientY-drag.y)*0.006, 0.25, 1.75); G.dirty = true; });
 function endDrag(){ drag = null; }
 gl.addEventListener('pointerup', endDrag); gl.addEventListener('pointercancel', endDrag);
 gl.addEventListener('wheel', function(e){ e.preventDefault(); G.rad = clamp(G.rad*(1 + Math.sign(e.deltaY)*0.08), 9, 36); G.dirty = true; }, { passive:false });
 gl.addEventListener('keydown', function(e){
   var m = { ArrowLeft:[-0.1,0], ArrowRight:[0.1,0], ArrowUp:[0,-0.08], ArrowDown:[0,0.08] }[e.key];
-  if (m){ G.az += m[0]; G.pol = clamp(G.pol + m[1], 0.25, 1.52); G.dirty = true; e.preventDefault(); }
+  if (m){ G.az += m[0]; G.pol = clamp(G.pol + m[1], 0.25, 1.75); G.dirty = true; e.preventDefault(); }
 });
-$('bReset').addEventListener('click', function(){ G.az = 2.75; G.pol = 1.12; G.rad = 20; G.dirty = true; });
+/* camera views: from a camera position and a point to look at */
+function viewFrom(c, at){
+  var dx = c[0]-at[0], dy = c[1]-at[1], dz = c[2]-at[2], rad = Math.sqrt(dx*dx + dy*dy + dz*dz);
+  return { az:Math.atan2(dx, dz), pol:Math.acos(dy/rad), rad:rad, tx:at[0], ty:at[1], tz:at[2] };
+}
+var VIEWS = {
+  over:{ az:2.75, pol:1.12, rad:20, tx:0, ty:2.8, tz:3.6 },
+  quay:viewFrom([-13.5, 1.7, -6.5], [1.5, 3.6, 3.8]),    /* a visitor standing on the quay, eye height 1.7 m */
+  boat:viewFrom([3.5, 1.1, 19.5], [0, 3.6, 3.4])        /* a boat on the water, looking back at the arms */
+};
+var VBTN = { over:'bReset', quay:'bQuay', boat:'bBoat' };
+function setView(name, now){
+  var to = VIEWS[name], from = { az:G.az, pol:G.pol, rad:G.rad, tx:G.tx, ty:G.ty, tz:G.tz }, k;
+  var da = to.az - from.az; da -= 2*Math.PI*Math.round(da/(2*Math.PI));
+  G.view = name;
+  Object.keys(VBTN).forEach(function(n){ var b = $(VBTN[n]); b.classList.toggle('on', n === name); b.setAttribute('aria-pressed', n === name ? 'true' : 'false'); });
+  if (now || reduceMotion){ for (k in to) G[k] = to[k]; G.anim = null; G.dirty = true; return; }
+  G.anim = { from:from, to:{ az:from.az + da, pol:to.pol, rad:to.rad, tx:to.tx, ty:to.ty, tz:to.tz }, t0:performance.now(), dur:1100 };
+}
+Object.keys(VBTN).forEach(function(n){ $(VBTN[n]).addEventListener('click', function(){ setView(n); }); });
+function stepCamera(){
+  if (!G.anim) return;
+  var s = clamp((performance.now() - G.anim.t0)/G.anim.dur, 0, 1), e = s*s*(3-2*s), k, ks = ['az','pol','rad','tx','ty','tz'];
+  for (var i = 0; i < ks.length; i++){ k = ks[i]; G[k] = G.anim.from[k] + (G.anim.to[k] - G.anim.from[k])*e; }
+  G.dirty = true; if (s >= 1) G.anim = null;
+}
 
 /* ------------------------------------------------------------------ chart and strip */
 var cv = $('cv'), ctx = cv.getContext('2d'), strip = $('errstrip'), sctx = strip.getContext('2d');
@@ -582,7 +702,7 @@ function drawChart(){
   /* error ticks */
   for (k = 0; k < NF; k++){
     var m = sim.fa[k*3] | sim.fa[k*3+1] | sim.fa[k*3+2], low = 0;
-    for (var b = 0; b < 4; b++) if (m & (1 << b)){ low = b+1; break; }
+    for (var b = 0; b < NB; b++) if (m & (1 << b)){ low = b+1; break; }
     if (low){ ctx.fillStyle = FLAGS[low-1].col; ctx.fillRect(X(k)-0.5, p2.y1+5, Math.max(1, g.pw/NF + 0.5), 5); }
   }
   /* playhead */
@@ -604,7 +724,7 @@ function drawStrip(){
   for (k = 0; k < NF; k++){
     var x = k/(NF-1)*(w-5) + 2.5, d = sim.fd[k*3] | sim.fd[k*3+1] | sim.fd[k*3+2], a = sim.fa[k*3] | sim.fa[k*3+1] | sim.fa[k*3+2];
     if (d && P.plan){ sctx.fillStyle = 'rgba(99,107,115,0.45)'; sctx.fillRect(x-0.5, 9, Math.max(1, w/NF + 0.4), 5); }
-    if (a){ var low = 0; for (var b = 0; b < 4; b++) if (a & (1 << b)){ low = b+1; break; } sctx.fillStyle = FLAGS[low-1].col; sctx.fillRect(x-0.5, 1, Math.max(1, w/NF + 0.4), 8); }
+    if (a){ var low = 0; for (var b = 0; b < NB; b++) if (a & (1 << b)){ low = b+1; break; } sctx.fillStyle = FLAGS[low-1].col; sctx.fillRect(x-0.5, 1, Math.max(1, w/NF + 0.4), 8); }
   }
 }
 
@@ -624,7 +744,7 @@ function report(){
   $('vlabel').className = 'vlabel' + (P.plan ? '' : ' off');
   $('vlabel').innerHTML = P.plan ? '<b>Planner on</b>: arms keep inside their limits' : '<b>Planner off</b>: arms go wherever the flocks go';
   $('planNote').textContent = P.plan
-    ? 'The planner keeps each target close to its own arm, in order and a set distance from the next one, inside the reach of the arm. It holds the joints to their limits and turns them no faster than the speed limit. The price is that an arm can lag behind its flock.'
+    ? 'The planner keeps each target close to its own arm, in order and a set distance from the next one, inside the reach of the arm. It holds the joints to their limits, keeps wrist 2 clear of its singularity and turns the joints no faster than the speed limit. The price is that an arm can lag behind its flock.'
     : 'With the planner off the arms go exactly where their flocks go, however far or fast that is.';
   renderErrs();
 }
@@ -632,11 +752,11 @@ function renderErrs(){
   var st = sim.st, box = $('errBox'), html = '', rows = [], b;
   var useA = st.anyA > 0 || !P.plan;
   if (st.anyA > 0 || !P.plan){
-    for (b = 0; b < 4; b++) if (st.cnt[b] > 0) rows.push({ b:b, n:st.cnt[b], run:st.run[b] });
+    for (b = 0; b < NB; b++) if (st.cnt[b] > 0) rows.push({ b:b, n:st.cnt[b], run:st.run[b] });
     if (!rows.length) html += '<p class="okline">None. With the planner off the arms would also be fine here.</p>';
   } else {
-    var any = false; for (b = 0; b < 4; b++) if (st.cntD[b] > 0) any = true;
-    if (any){ html += '<p class="okline">None. These are what the swarm asks of the arms; the planner kept all of it out:</p>'; for (b = 0; b < 4; b++) if (st.cntD[b] > 0) rows.push({ b:b, n:st.cntD[b], run:st.runD[b], dem:true }); }
+    var any = false; for (b = 0; b < NB; b++) if (st.cntD[b] > 0) any = true;
+    if (any){ html += '<p class="okline">None. These are what the swarm asks of the arms; the planner kept all of it out:</p>'; for (b = 0; b < NB; b++) if (st.cntD[b] > 0) rows.push({ b:b, n:st.cntD[b], run:st.runD[b], dem:true }); }
     else html += '<p class="okline">None. The swarm stays within what the arms can do, so the planner has nothing to hold back.</p>';
   }
   if (rows.length){
@@ -663,7 +783,7 @@ $('bPlay').addEventListener('click', function(){ setPlaying(!G.playing); });
 $('iT').addEventListener('input', function(){ setPlaying(false); G.paused = false; $('alert').hidden = true; $('bPlay').textContent = 'Play'; setFrame(+this.value); });
 
 function recompute(){
-  sim = runSim(); G.pausedType = [false, false, false, false];
+  sim = runSim(); G.pausedType = [false, false, false, false, false];
   report(); drawStrip(); G.chartDirty = true; G.dirty = true;
 }
 function bindRange(id, fmt, fn){
@@ -684,7 +804,7 @@ $('bFail').addEventListener('click', function(){
   P.plan = false; $('kPlan').checked = false;
   P.tempo = 80; P.coup = 60; P.sp = 6; P.wmax = 50;
   ['iTempo','iCoup','iSp','iW'].forEach(function(id, i){ var el = $(id); el.value = [80, 60, 6, 50][i]; var out = $('o' + id.slice(1)); var v = +el.value; el.style.setProperty('--p', ((v - el.min)/(el.max - el.min)*100) + '%'); out.textContent = { iTempo:v + '%', iCoup:v + '%', iSp:v.toFixed(1) + ' m', iW:v + '% of UR10e' }[id]; });
-  recompute(); setPlaying(false); var first = 1e9, b; for (b = 0; b < 4; b++) if (sim.st.first[b] >= 0 && sim.st.first[b] < first) first = sim.st.first[b];
+  recompute(); setPlaying(false); var first = 1e9, b; for (b = 0; b < NB; b++) if (sim.st.first[b] >= 0 && sim.st.first[b] < first) first = sim.st.first[b];
   setFrame(first < 1e9 ? first + 2 : 0);
 });
 
@@ -696,18 +816,19 @@ function tick(ts){
       if ($('kPause').checked){
         for (var f = Math.floor(old) + 1; f <= Math.floor(nf) && f < NF; f++){
           var m = sim.fa[f*3] | sim.fa[f*3+1] | sim.fa[f*3+2], prev = f > 0 ? (sim.fa[(f-1)*3] | sim.fa[(f-1)*3+1] | sim.fa[(f-1)*3+2]) : 0;
-          for (var b = 0; b < 4; b++) if ((m >> b & 1) && !(prev >> b & 1) && !G.pausedType[b]){
+          for (var b = 0; b < NB; b++) if ((m >> b & 1) && !(prev >> b & 1) && !G.pausedType[b]){
             G.pausedType[b] = true; G.playing = false; G.paused = true; setFrame(f);
             $('alert').innerHTML = '<b>' + FLAGS[b].name + '</b> at ' + fmtT(f) + '<span>' + FLAGS[b].why + ' Press Resume to go on.</span>'; $('alert').hidden = false;
             $('bPlay').textContent = 'Resume'; nf = f; break; }
           if (!G.playing) break;
         }
       }
-      if (G.playing && nf >= NF-1){ nf = 0; G.pausedType = [false, false, false, false]; }
+      if (G.playing && nf >= NF-1){ nf = 0; G.pausedType = [false, false, false, false, false]; }
       if (G.playing || G.paused){ G.frame = nf; $('iT').value = Math.round(nf); updT(); G.dirty = true; G.chartDirty = true; }
     }
     G.last = ts;
   }
+  stepCamera();
   if (G.chartDirty){ drawChart(); G.chartDirty = false; }
   if (G.dirty || G.playing){ updateScene(G.frame); draw(); G.dirty = false; updateSound(); }
   requestAnimationFrame(tick);
@@ -753,8 +874,8 @@ $('bSound').addEventListener('click', function(){
 
 /* ------------------------------------------------------------------ export */
 $('bCopy').addEventListener('click', function(){
-  var rows = ['time_s,a1_turn_deg,a1_shoulder_deg,a1_elbow_deg,a2_turn_deg,a2_shoulder_deg,a2_elbow_deg,a3_turn_deg,a3_shoulder_deg,a3_elbow_deg'], k, j;
-  for (k = 0; k < NF; k++){ var r = [(k*DT).toFixed(3)]; for (j = 0; j < 9; j++) r.push((sim.act[k*9+j]/D2R).toFixed(2)); rows.push(r.join(',')); }
+  var hd = ['time_s'], rows, k, j; for (k = 1; k <= 3; k++) ['base','shoulder','elbow','wrist1','wrist2','wrist3'].forEach(function(n){ hd.push('a' + k + '_' + n + '_deg'); }); rows = [hd.join(',')];
+  for (k = 0; k < NF; k++){ var r = [(k*DT).toFixed(3)]; for (j = 0; j < 18; j++) r.push((sim.act[k*18+j]/D2R).toFixed(2)); rows.push(r.join(',')); }
   var text = rows.join('\n'), note = $('copyNote'), ok = false;
   try { if (navigator.clipboard && navigator.clipboard.writeText){ navigator.clipboard.writeText(text).then(function(){ note.textContent = 'Copied 1200 rows, 30 per second, in degrees.'; }, function(){ note.textContent = 'The browser would not copy. Try again after clicking inside the page.'; }); ok = true; } } catch(_){}
   if (!ok){
@@ -769,7 +890,7 @@ window.addEventListener('resize', function(){ resize(); drawChart(); drawStrip()
 resize(); updT();
 recompute();
 setFrame(reduceMotion ? 360 : 240);
-window.__swarm = { get sim(){ return sim; }, P:P, G:G, recompute:recompute, setFrame:setFrame, updateScene:updateScene, draw:draw, drawChart:drawChart, stop:function(){ G.stopped = true; } };
+window.__swarm = { get sim(){ return sim; }, P:P, G:G, setView:setView, recompute:recompute, setFrame:setFrame, updateScene:updateScene, draw:draw, drawChart:drawChart, stop:function(){ G.stopped = true; } };
 requestAnimationFrame(tick);
 })();
 </script>
