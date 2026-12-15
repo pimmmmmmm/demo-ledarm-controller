@@ -17,7 +17,7 @@ A prototype by Pim Brueren. Illustrative model, not a real robot.
   - arms too close: two arms (shoulder to ring) closer than 0.6 m
   - wrist singularity: wrist 2 within 10 degrees of straight up the axis of wrist 1 (past 80 degrees), where wrist 1 and wrist 3 line up; the planner keeps wrist 2 inside 75 degrees
 - **Planner (on or off):** keeps each target next to its own arm and in order, inside the reach, clamps the joints to their limits and rate-limits them. The cost is that an arm lags behind its flock. The page reports the mean and worst lag and, with the planner on, how often the swarm asked for too much.
-- **LEDs:** each ring has 28 LEDs. Their brightness follows how fast the flock moves and how tight it is, and a chase runs round the ring, faster when the flock is faster. Wrist 3 turns the LEDs about the ring. When the arm has an error the LEDs blink in the colour of that error.
+- **LEDs:** each ring has 28 LEDs. Their brightness follows how fast the flock moves and how tight it is, stretched over the whole run so each ring goes from nearly dark to blazing, and a chase runs round the ring, faster when the flock is faster. Wrist 3 turns the LEDs about the ring. When the arm has an error the LEDs blink in the colour of that error.
 - **Sound:** five oscillators follow the arms. Pitch from tip height, volume from how tight a flock is, stereo from position.
 - **Export:** copies the joint angles of all five arms as CSV, 30 rows per second, in degrees.
 
