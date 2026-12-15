@@ -90,7 +90,7 @@ dd{margin:0;font-variant-numeric:tabular-nums;text-align:right}
 </style>
 </head>
 <body>
-<header class="bar"><h1>Swarm arm planner</h1><span>Three flocks of light each steer a robot arm, and the planner keeps the arms inside their limits</span><span class="flag">Illustrative model, not a real robot</span></header>
+<header class="bar"><h1>Swarm arm planner</h1><span>Three flocks of light each steer a robot arm, and the planner keeps the arms inside their limits</span><span class="flag">Arms modelled on the UR10e, scaled up</span></header>
 <div class="app">
   <section class="viewport" id="sheet" aria-label="3D viewport">
     <canvas id="gl" tabindex="0" role="img" aria-label="Three robot arms on a quay, each with a glowing ring, following three flocks of light over the water. Drag to orbit, arrow keys rotate."></canvas>
@@ -137,8 +137,8 @@ dd{margin:0;font-variant-numeric:tabular-nums;text-align:right}
     </section>
     <section class="blk"><h2>Arms</h2>
       <div class="sl"><div class="row"><label for="iSp">Distance between arms</label><output id="oSp"></output></div><input autocomplete="off" id="iSp" type="range" min="3.5" max="8" step="0.5" value="5.5"></div>
-      <div class="sl"><div class="row"><label for="iW">Joint speed limit</label><output id="oW"></output></div><input autocomplete="off" id="iW" type="range" min="30" max="180" step="5" value="60"></div>
-      <p class="note">Each arm has three joints: turn, shoulder and elbow. Links of 3.8 m and 3.6 m, turn within 75 degrees either way.</p>
+      <div class="sl"><div class="row"><label for="iW">Joint speed limit</label><output id="oW"></output></div><input autocomplete="off" id="iW" type="range" min="20" max="100" step="5" value="50"></div>
+      <p class="note">Arms with the proportions of the Universal Robots UR10e (six joints, 1.3 m reach, joints turn at 120, 120 and 180 degrees per second at full speed), drawn 5.8 times larger. Only turn, shoulder and elbow are solved; the wrist is held straight. The real arm turns 360 degrees each way; here the working range is limited to keep it off the quay and the water.</p>
     </section>
     <section class="blk" style="border-bottom:0"><h2>Sound and export</h2>
       <div class="btns"><button class="b" id="bSound" type="button" aria-pressed="false">Sound: off</button><button class="b" id="bCopy" type="button">Copy joint angles (CSV)</button></div>
@@ -169,19 +169,22 @@ document.querySelectorAll('input').forEach(function(el){
 
 /* ------------------------------------------------------------------ model */
 var DT = 1/30, NF = 1200, NFL = 3, PER = 14, NA = NFL*PER;
-var L1 = 3.8, L2 = 3.6, SH = 1.2, CLEAR = 0.45;
+var UR = 5.8; /* the UR10e at 5.8 times its size: upper arm 0.6127 m, forearm 0.57155 m, shoulder height 0.1807 m */
+var L1 = 0.6127*UR, L2 = 0.57155*UR, SH = 0.1807*UR + 0.1, CLEAR = 0.6;
+var WJ = [120, 120, 180]; /* UR10e maximum joint speeds in degrees per second: base, shoulder, elbow */
 var D2R = Math.PI/180;
+/* the real arm turns +/-360 degrees; these are working limits chosen for this set-up so the arm stays clear of the quay and the water */
 var LIM = { yaw:75*D2R, aMin:-20*D2R, aMax:100*D2R, gMin:30*D2R, gMax:166*D2R };
 var FLAGS = [
   { bit:1, key:'reach', name:'Out of reach', col:'#e11d2e', hex:0xe11d2e, why:'The flock is further away than this arm can stretch, so the arm falls short.' },
-  { bit:2, key:'limit', name:'Joint at its limit', col:'#f08a24', hex:0xf08a24, why:'The flock needs a joint to go past its limit.' },
-  { bit:4, key:'speed', name:'Too fast for the joints', col:'#3b82c4', hex:0x3b82c4, why:'A joint would have to turn faster than its speed limit.' },
+  { bit:2, key:'limit', name:'Joint at its limit', col:'#f08a24', hex:0xf08a24, why:'The flock needs a joint to go past its working limit, which keeps the arm clear of the quay and the water.' },
+  { bit:4, key:'speed', name:'Too fast for the joints', col:'#3b82c4', hex:0x3b82c4, why:'A joint would have to turn faster than its speed limit allows.' },
   { bit:8, key:'close', name:'Arms too close', col:'#8b3fc6', hex:0x8b3fc6, why:'Two arms come closer than ' + CLEAR + ' m to each other.' }
 ];
 var FCOL = [0x22e6c9, 0xffc83d, 0xff6fb5];
 var FCSS = ['#0f9d8a', '#c28a00', '#d63a8c'];
 
-var P = { tempo:50, coh:50, coup:35, seed:5, sp:5.5, wmax:60, plan:true };
+var P = { tempo:50, coh:50, coup:35, seed:5, sp:5.5, wmax:50, plan:true };
 var sim = null;
 
 function clamp(x, a, b){ return x < a ? a : (x > b ? b : x); }
@@ -225,7 +228,7 @@ function overLimit(q){
 function runSim(){
   var rnd = mulberry(P.seed*7919 + 11);
   var sp = P.sp, W = 1.8*sp + 0.8;
-  var xmin = -W, xmax = W, ymin = 0.9, ymax = 5.6, zmin = 1.8, zmax = 6.2;
+  var xmin = -W, xmax = W, ymin = 0.9, ymax = 5.4, zmin = 1.8, zmax = 5.6;
   var om = 0.25 + 0.9*P.tempo/100;
   var kLead = 1.5, kCoh = 0.3 + 3.2*P.coh/100, kAli = 0.6, kSep = 0.9, kCoup = 1.8*P.coup/100, drag = 1.4, vmax = 9;
   var px = new Float64Array(NA), py = new Float64Array(NA), pz = new Float64Array(NA);
@@ -233,7 +236,7 @@ function runSim(){
   var cen = new Float32Array(NF*NFL*3), tight = new Float32Array(NF*NFL), pos = new Float32Array(NF*NA*3);
   function leader(f, t){
     var ph = f*2.094;
-    return [ (f-1)*sp + 0.72*sp*Math.sin(om*t + ph), 3.0 + 1.2*Math.sin(1.3*om*t + ph*1.7), 4.0 + 1.0*Math.sin(0.8*om*t + ph*0.6 + 1) ];
+    return [ (f-1)*sp + 0.58*sp*Math.sin(om*t + ph), 2.8 + 1.1*Math.sin(1.3*om*t + ph*1.7), 3.5 + 0.9*Math.sin(0.8*om*t + ph*0.6 + 1) ];
   }
   var f, i, j, k;
   for (i = 0; i < NA; i++){ f = (i/PER)|0; var l0 = leader(f, 0);
@@ -278,10 +281,10 @@ function runSim(){
   var spA = new Float32Array(NF*3), spD = new Float32Array(NF*3), err = new Float32Array(NF*3);
   var minA = new Float32Array(NF), minDm = new Float32Array(NF);
   var qa = [null, null, null], qdPrev = [null, null, null], qaPrev = [null, null, null];
-  var wlim = P.wmax*D2R*DT;
+  var wl0 = WJ[0]*P.wmax/100*D2R*DT, wl1 = WJ[1]*P.wmax/100*D2R*DT, wl2 = WJ[2]*P.wmax/100*D2R*DT;
   var E = [[0,0,0],[0,0,0],[0,0,0]], T = [[0,0,0],[0,0,0],[0,0,0]], Ed = [[0,0,0],[0,0,0],[0,0,0]], Td = [[0,0,0],[0,0,0],[0,0,0]];
   var S = [[base[0],SH,0],[base[1],SH,0],[base[2],SH,0]];
-  function speedOf(q, p){ if (!p) return 0; return Math.max(Math.abs(q.yaw-p.yaw), Math.abs(q.a-p.a), Math.abs(q.g-p.g))/DT/D2R; }
+  function speedOf(q, p){ if (!p) return 0; var f = P.wmax/100; return Math.max(Math.abs(q.yaw-p.yaw)/DT/D2R/(WJ[0]*f), Math.abs(q.a-p.a)/DT/D2R/(WJ[1]*f), Math.abs(q.g-p.g)/DT/D2R/(WJ[2]*f))*100; }
   for (k = 0; k < NF; k++){
     var Dv = [], Pv = [];
     for (i = 0; i < NFL; i++) Dv.push([cen[(k*NFL+i)*3], cen[(k*NFL+i)*3+1], cen[(k*NFL+i)*3+2]]);
@@ -302,7 +305,7 @@ function runSim(){
       var D = Dv[i];
       var qd = ik(base[i], D);
       var sd = speedOf(qd, qdPrev[i]);
-      var flagD = (qd.out ? 1 : 0) | (overLimit(qd) ? 2 : 0) | (sd > P.wmax*1.02 ? 4 : 0);
+      var flagD = (qd.out ? 1 : 0) | (overLimit(qd) ? 2 : 0) | (sd > 102 ? 4 : 0);
       qdPrev[i] = qd;
       dem[k*9+i*3] = qd.yaw; dem[k*9+i*3+1] = qd.a; dem[k*9+i*3+2] = qd.g;
       fd[k*3+i] = flagD; spD[k*3+i] = sd;
@@ -312,10 +315,10 @@ function runSim(){
         var qc = ik(base[i], Pv[i]);
         qc.yaw = clamp(qc.yaw, -LIM.yaw, LIM.yaw); qc.a = clamp(qc.a, LIM.aMin, LIM.aMax); qc.g = clamp(qc.g, LIM.gMin, LIM.gMax);
         if (!qa[i]) qa[i] = { yaw:qc.yaw, a:qc.a, g:qc.g, out:false };
-        else { qa[i] = { yaw:qa[i].yaw + clamp(qc.yaw-qa[i].yaw, -wlim, wlim), a:qa[i].a + clamp(qc.a-qa[i].a, -wlim, wlim), g:qa[i].g + clamp(qc.g-qa[i].g, -wlim, wlim), out:false }; }
+        else { qa[i] = { yaw:qa[i].yaw + clamp(qc.yaw-qa[i].yaw, -wl0, wl0), a:qa[i].a + clamp(qc.a-qa[i].a, -wl1, wl1), g:qa[i].g + clamp(qc.g-qa[i].g, -wl2, wl2), out:false }; }
         q = qa[i];
         var sa = speedOf(q, qaPrev[i]); qaPrev[i] = q; spA[k*3+i] = sa;
-        flagA = (overLimit(q) ? 2 : 0) | (sa > P.wmax*1.02 ? 4 : 0);
+        flagA = (overLimit(q) ? 2 : 0) | (sa > 102 ? 4 : 0);
       }
       act[k*9+i*3] = q.yaw; act[k*9+i*3+1] = q.a; act[k*9+i*3+2] = q.g;
       fa[k*3+i] = flagA;
@@ -403,7 +406,7 @@ quayEdge.position.set(0, 0.02, 0.5); scene.add(quayEdge);
 
 /* arms */
 var armMeshes = [];
-var metal = function(){ return new THREE.MeshStandardMaterial({ color:0xb9c1cc, metalness:0.65, roughness:0.38, emissive:0x000000 }); };
+var metal = function(){ return new THREE.MeshStandardMaterial({ color:0xcfd4da, metalness:0.65, roughness:0.38, emissive:0x000000 }); };
 var cylG = new THREE.CylinderGeometry(1, 1, 1, 16);
 var sphG = new THREE.SphereGeometry(1, 16, 12);
 var ringG = new THREE.TorusGeometry(0.7, 0.1, 10, 44);
@@ -411,20 +414,29 @@ var Yaxis = new THREE.Vector3(0, 1, 0), Zaxis = new THREE.Vector3(0, 0, 1);
 function addLink(mat, r){ var m = new THREE.Mesh(cylG, mat); m.userData.r = r; scene.add(m); return m; }
 function addJoint(mat, r){ var m = new THREE.Mesh(sphG, mat); m.scale.setScalar(r); scene.add(m); return m; }
 var BASES = [];
+var capMat = function(){ return new THREE.MeshStandardMaterial({ color:0x2f6fb3, metalness:0.45, roughness:0.45, emissive:0x000000 }); };
+function addCap(r, len){ var m = new THREE.Mesh(cylG, capMat()); m.userData.r = r; m.userData.len = len; scene.add(m); return m; }
 (function(){
   for (var i = 0; i < 3; i++){
     var mat = metal();
-    var a = { mat:mat, ringMat:new THREE.MeshBasicMaterial({ color:FCOL[i] }) };
-    a.col = new THREE.Mesh(cylG, mat); a.col.scale.set(0.5, SH, 0.5); scene.add(a.col);
-    a.plate = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.25, 1.5), new THREE.MeshStandardMaterial({ color:0x2a3445, roughness:0.7, metalness:0.2 })); scene.add(a.plate);
-    a.l1 = addLink(mat, 0.24); a.l2 = addLink(mat, 0.19);
-    a.j0 = addJoint(mat, 0.38); a.j1 = addJoint(mat, 0.3);
+    var a = { mat:mat, ringMat:new THREE.MeshBasicMaterial({ color:FCOL[i] }), caps:[] };
+    a.col = new THREE.Mesh(cylG, mat); a.col.scale.set(0.55, SH, 0.55); scene.add(a.col);
+    a.plate = new THREE.Mesh(new THREE.BoxGeometry(1.7, 0.25, 1.7), new THREE.MeshStandardMaterial({ color:0x2a3445, roughness:0.7, metalness:0.2 })); scene.add(a.plate);
+    a.l1 = addLink(mat, 0.3); a.l2 = addLink(mat, 0.26);
+    /* joint caps in the blue of the real arm: shoulder, elbow, wrist 1, wrist 2, flange */
+    a.caps = [addCap(0.55, 1.15), addCap(0.5, 1.0), addCap(0.34, 0.7), addCap(0.34, 0.7), addCap(0.3, 0.45)];
+    a.turn = addCap(0.55, 0.6);
     a.ring = new THREE.Mesh(ringG, a.ringMat); scene.add(a.ring);
     a.glow = new THREE.Sprite(new THREE.SpriteMaterial({ map:glowTex, color:FCOL[i], transparent:true, blending:THREE.AdditiveBlending, depthWrite:false }));
     scene.add(a.glow);
     armMeshes.push(a);
   }
 })();
+function capAt(m, pos, axis){
+  m.position.set(pos[0], pos[1], pos[2]);
+  m.quaternion.setFromUnitVectors(Yaxis, new THREE.Vector3(axis[0], axis[1], axis[2]));
+  m.scale.set(m.userData.r, m.userData.len, m.userData.r);
+}
 function placeLink(m, p, q){
   var dx = q[0]-p[0], dy = q[1]-p[1], dz = q[2]-p[2], len = Math.sqrt(dx*dx + dy*dy + dz*dz) || 1e-6;
   m.position.set((p[0]+q[0])/2, (p[1]+q[1])/2, (p[2]+q[2])/2);
@@ -477,17 +489,25 @@ function updateScene(fr){
     fk(bx, yaw, pa, g, Ev[i], Tv[i]);
     Sv[i][0] = bx; Sv[i][1] = SH; Sv[i][2] = 0;
     a.col.position.set(bx, SH/2, 0); a.plate.position.set(bx, 0.125, 0);
-    a.j0.position.set(bx, SH, 0); a.j1.position.set(Ev[i][0], Ev[i][1], Ev[i][2]);
     placeLink(a.l1, Sv[i], Ev[i]); placeLink(a.l2, Ev[i], Tv[i]);
     var dx = Tv[i][0]-Ev[i][0], dy = Tv[i][1]-Ev[i][1], dz = Tv[i][2]-Ev[i][2], dl = Math.sqrt(dx*dx + dy*dy + dz*dz) || 1;
-    a.ring.position.set(Tv[i][0], Tv[i][1], Tv[i][2]);
+    var ux = dx/dl, uy = dy/dl, uz = dz/dl, nx = Math.cos(yaw), nz = -Math.sin(yaw);
+    capAt(a.turn, [bx, SH - 0.35, 0], [0, 1, 0]);
+    capAt(a.caps[0], [bx, SH, 0], [nx, 0, nz]);
+    capAt(a.caps[1], [Ev[i][0], Ev[i][1], Ev[i][2]], [nx, 0, nz]);
+    capAt(a.caps[2], [Ev[i][0] + ux*L2*0.82, Ev[i][1] + uy*L2*0.82, Ev[i][2] + uz*L2*0.82], [nx, 0, nz]);
+    var wx = uy*nz, wy = uz*nx - ux*nz, wz = -uy*nx, wl = Math.sqrt(wx*wx + wy*wy + wz*wz) || 1;
+    capAt(a.caps[3], [Ev[i][0] + ux*L2*0.92, Ev[i][1] + uy*L2*0.92, Ev[i][2] + uz*L2*0.92], [wx/wl, wy/wl, wz/wl]);
+    capAt(a.caps[4], [Tv[i][0] - ux*0.2, Tv[i][1] - uy*0.2, Tv[i][2] - uz*0.2], [ux, uy, uz]);
+    a.ring.position.set(Tv[i][0] + ux*0.12, Tv[i][1] + uy*0.12, Tv[i][2] + uz*0.12);
     a.ring.quaternion.setFromUnitVectors(Zaxis, new THREE.Vector3(dx/dl, dy/dl, dz/dl));
     var tt = lerpf(sim.tight[k*3+i], sim.tight[k2*3+i], al), t01 = clamp(1 - (tt - 0.6)/2.0, 0, 1), br = 0.4 + 0.6*t01;
-    a.glow.position.set(Tv[i][0], Tv[i][1], Tv[i][2]); a.glow.scale.setScalar(1.6 + 2.4*t01); a.glow.material.opacity = 0.35 + 0.55*t01;
+    a.glow.position.set(Tv[i][0] + ux*0.12, Tv[i][1] + uy*0.12, Tv[i][2] + uz*0.12); a.glow.scale.setScalar(1.6 + 2.4*t01); a.glow.material.opacity = 0.35 + 0.55*t01;
     var fl = sim.fa[k*3+i] | sim.fa[k2*3+i];
     var lowest = 0; for (j = 0; j < 4; j++) if (fl & (1 << j)){ lowest = j+1; break; }
-    if (lowest){ var hx = FLAGS[lowest-1].hex; a.mat.emissive.setHex(hx); a.mat.emissive.multiplyScalar(0.55); a.mat.color.setHex(hx); a.ringMat.color.setHex(hx); }
-    else { a.mat.emissive.setHex(0x000000); a.mat.color.setHex(0xb9c1cc); a.ringMat.color.setHex(FCOL[i]); a.ringMat.color.multiplyScalar(br); }
+    var cm = a.caps.concat([a.turn]);
+    if (lowest){ var hx = FLAGS[lowest-1].hex; a.mat.emissive.setHex(hx); a.mat.emissive.multiplyScalar(0.55); a.mat.color.setHex(hx); a.ringMat.color.setHex(hx); cm.forEach(function(c){ c.material.color.setHex(hx); c.material.emissive.setHex(hx); c.material.emissive.multiplyScalar(0.45); }); }
+    else { a.mat.emissive.setHex(0x000000); a.mat.color.setHex(0xcfd4da); a.ringMat.color.setHex(FCOL[i]); a.ringMat.color.multiplyScalar(br); cm.forEach(function(c){ c.material.color.setHex(0x2f6fb3); c.material.emissive.setHex(0x000000); }); }
     if (lowest && !worstFlag) worstFlag = lowest;
     var cx = lerpf(sim.cen[(k*3+i)*3], sim.cen[(k2*3+i)*3], al), cy = lerpf(sim.cen[(k*3+i)*3+1], sim.cen[(k2*3+i)*3+1], al), cz = lerpf(sim.cen[(k*3+i)*3+2], sim.cen[(k2*3+i)*3+2], al);
     marks[i].position.set(cx, cy, cz); marks[i].rotation.y += 0.02;
@@ -539,18 +559,18 @@ function drawChart(){
   var peak = 0, k, i;
   for (k = 0; k < NF; k++) for (i = 0; i < 3; i++){ if (sim.spA[k*3+i] > peak) peak = sim.spA[k*3+i]; if (!P.plan && sim.spD[k*3+i] > peak) peak = sim.spD[k*3+i]; }
   if (P.plan) for (k = 0; k < NF; k++) for (i = 0; i < 3; i++) if (sim.spD[k*3+i] > peak) peak = sim.spD[k*3+i];
-  var raw = Math.max(P.wmax*1.3, Math.min(peak*1.05, P.wmax*4)), steps = [10,20,30,40,50,60,80,100,150,200,300,400], step = 400, si;
+  var raw = Math.max(130, Math.min(peak*1.05, 400)), steps = [40,50,60,80,100,150,200,300,400], step = 400, si;
   for (si = 0; si < steps.length; si++) if (steps[si]*4 >= raw){ step = steps[si]; break; }
   var ymax1 = step*4;
   var emax = Math.max(2, sim.st.trackMax*1.1);
   function X(f){ return PADL + f/(NF-1)*g.pw; }
   function Y1(v){ return p1.y1 - clamp(v/ymax1, 0, 1)*(p1.y1-p1.y0); }
   function Y2(v){ return p2.y1 - clamp(v/emax, 0, 1)*(p2.y1-p2.y0); }
-  ctx.fillStyle = '#636b73'; ctx.textAlign = 'left'; ctx.fillText('Fastest joint of each arm, degrees per second', PADL, 11);
+  ctx.fillStyle = '#636b73'; ctx.textAlign = 'left'; ctx.fillText('Fastest joint of each arm, as a percentage of its speed limit', PADL, 11);
   ctx.fillText('Distance from the tip of each arm to its flock, metres', PADL, 140);
   ctx.strokeStyle = '#e5e8eb'; ctx.lineWidth = 1; ctx.textAlign = 'right';
   var ticks1 = 4, tk;
-  for (tk = 0; tk <= ticks1; tk++){ var v1 = ymax1*tk/ticks1, y = Math.round(Y1(v1)) + 0.5; ctx.beginPath(); ctx.moveTo(PADL, y); ctx.lineTo(PADL+g.pw, y); ctx.stroke(); ctx.fillStyle = '#636b73'; ctx.fillText(Math.round(v1), PADL-6, y+4); }
+  for (tk = 0; tk <= ticks1; tk++){ var v1 = ymax1*tk/ticks1, y = Math.round(Y1(v1)) + 0.5; ctx.beginPath(); ctx.moveTo(PADL, y); ctx.lineTo(PADL+g.pw, y); ctx.stroke(); ctx.fillStyle = '#636b73'; ctx.fillText(Math.round(v1) + '%', PADL-8, y+4); }
   for (tk = 0; tk <= 2; tk++){ var v2 = emax*tk/2, y2 = Math.round(Y2(v2)) + 0.5; ctx.beginPath(); ctx.moveTo(PADL, y2); ctx.lineTo(PADL+g.pw, y2); ctx.stroke(); ctx.fillStyle = '#636b73'; ctx.fillText(v2.toFixed(1), PADL-6, y2+4); }
   for (var s = 0; s <= 40; s += 10){ ctx.fillStyle = '#636b73'; ctx.textAlign = s === 0 ? 'left' : (s === 40 ? 'right' : 'center'); ctx.fillText(s + ' s', s === 0 ? PADL : (s === 40 ? PADL + g.pw : X(s/DT)), 240); }
   /* error bands behind the speed chart: bottom strip per flag */
@@ -562,7 +582,7 @@ function drawChart(){
     ctx.beginPath();
     for (k = 0; k < NF; k += 2){ var x3 = X(k), y3 = Y2(sim.err[k*3+i]); if (k === 0) ctx.moveTo(x3, y3); else ctx.lineTo(x3, y3); } ctx.stroke();
   }
-  ctx.strokeStyle = '#b4232c'; ctx.lineWidth = 1; ctx.setLineDash([5, 4]); ctx.beginPath(); var yl = Math.round(Y1(P.wmax)) + 0.5; ctx.moveTo(PADL, yl); ctx.lineTo(PADL+g.pw, yl); ctx.stroke(); ctx.setLineDash([]);
+  ctx.strokeStyle = '#b4232c'; ctx.lineWidth = 1; ctx.setLineDash([5, 4]); ctx.beginPath(); var yl = Math.round(Y1(100)) + 0.5; ctx.moveTo(PADL, yl); ctx.lineTo(PADL+g.pw, yl); ctx.stroke(); ctx.setLineDash([]);
   ctx.fillStyle = '#b4232c'; ctx.textAlign = 'right'; ctx.fillText('limit', PADL+g.pw, yl-4);
   /* error ticks */
   for (k = 0; k < NF; k++){
@@ -604,12 +624,12 @@ function report(){
   $('rAsk').textContent = pct(st.anyD);
   $('rTrack').textContent = st.trackMean.toFixed(2) + ' m';
   $('rWorst').textContent = st.trackMax.toFixed(2) + ' m at ' + fmtT(st.trackMaxFrame);
-  $('rSpeed').textContent = Math.round(st.peak) + ' of ' + P.wmax + ' deg/s';
+  $('rSpeed').textContent = Math.round(st.peak) + '% of its limit';
   $('rClose').textContent = st.minClose.toFixed(2) + ' m';
   $('vlabel').className = 'vlabel' + (P.plan ? '' : ' off');
   $('vlabel').innerHTML = P.plan ? '<b>Planner on</b>: arms keep inside their limits' : '<b>Planner off</b>: arms go wherever the flocks go';
   $('planNote').textContent = P.plan
-    ? 'The planner holds each arm to its own lane, stays inside the reach of the arm, keeps joints inside their limits and turns no faster than the speed limit. The price is that an arm can lag behind its flock.'
+    ? 'The planner keeps each target close to its own arm, in order and a set distance from the next one, inside the reach of the arm. It holds the joints to their limits and turns them no faster than the speed limit. The price is that an arm can lag behind its flock.'
     : 'With the planner off the arms go exactly where their flocks go, however far or fast that is.';
   renderErrs();
 }
@@ -662,13 +682,13 @@ bindRange('iCoh', function(v){ return v + '%'; }, function(v){ P.coh = v; });
 bindRange('iCoup', function(v){ return v + '%'; }, function(v){ P.coup = v; });
 bindRange('iSeed', function(v){ return String(v); }, function(v){ P.seed = v; });
 bindRange('iSp', function(v){ return v.toFixed(1) + ' m'; }, function(v){ P.sp = v; });
-bindRange('iW', function(v){ return v + ' deg/s'; }, function(v){ P.wmax = v; });
+bindRange('iW', function(v){ return v + '% of UR10e'; }, function(v){ P.wmax = v; });
 $('kPlan').addEventListener('change', function(){ P.plan = this.checked; recompute(); });
 function setSlider(id, v){ var el = $(id); el.value = v; el.dispatchEvent(new Event('input')); }
 $('bFail').addEventListener('click', function(){
   P.plan = false; $('kPlan').checked = false;
-  P.tempo = 80; P.coup = 60; P.sp = 6; P.wmax = 60;
-  ['iTempo','iCoup','iSp','iW'].forEach(function(id, i){ var el = $(id); el.value = [80, 60, 6, 60][i]; var out = $('o' + id.slice(1)); var v = +el.value; el.style.setProperty('--p', ((v - el.min)/(el.max - el.min)*100) + '%'); out.textContent = { iTempo:v + '%', iCoup:v + '%', iSp:v.toFixed(1) + ' m', iW:v + ' deg/s' }[id]; });
+  P.tempo = 80; P.coup = 60; P.sp = 6; P.wmax = 50;
+  ['iTempo','iCoup','iSp','iW'].forEach(function(id, i){ var el = $(id); el.value = [80, 60, 6, 50][i]; var out = $('o' + id.slice(1)); var v = +el.value; el.style.setProperty('--p', ((v - el.min)/(el.max - el.min)*100) + '%'); out.textContent = { iTempo:v + '%', iCoup:v + '%', iSp:v.toFixed(1) + ' m', iW:v + '% of UR10e' }[id]; });
   recompute(); setPlaying(false); var first = 1e9, b; for (b = 0; b < 4; b++) if (sim.st.first[b] >= 0 && sim.st.first[b] < first) first = sim.st.first[b];
   setFrame(first < 1e9 ? first + 2 : 0);
 });
