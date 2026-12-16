@@ -146,6 +146,7 @@ dd{margin:0;font-variant-numeric:tabular-nums;text-align:right}
       <div class="sl"><div class="row"><label for="iTempo">Tempo</label><output id="oTempo"></output></div><input autocomplete="off" id="iTempo" type="range" min="0" max="100" step="5" value="50"></div>
       <div class="sl"><div class="row"><label for="iCoh">Cohesion</label><output id="oCoh"></output></div><input autocomplete="off" id="iCoh" type="range" min="0" max="100" step="5" value="50"></div>
       <div class="sl"><div class="row"><label for="iCoup">Flocks pull on each other</label><output id="oCoup"></output></div><input autocomplete="off" id="iCoup" type="range" min="0" max="100" step="5" value="35"></div>
+      <div class="sl"><div class="row"><label for="iApart">Flocks keep apart</label><output id="oApart"></output></div><input autocomplete="off" id="iApart" type="range" min="0" max="100" step="5" value="100"></div>
       <div class="sl"><div class="row"><label for="iDepth">Front to back</label><output id="oDepth"></output></div><input autocomplete="off" id="iDepth" type="range" min="0" max="100" step="5" value="50"></div>
       <div class="sl"><div class="row"><label for="iSeed">Variation</label><output id="oSeed"></output></div><input autocomplete="off" id="iSeed" type="range" min="1" max="30" step="1" value="5"></div>
     </section>
@@ -203,7 +204,7 @@ var FCSS = ['#0f9d8a', '#c28a00', '#d63a8c', '#2b86c5', '#6a55d6'];
 function orA(a, k){ var m = 0; for (var i = 0; i < NFL; i++) m |= a[k*NFL+i]; return m; }
 function zs(n){ var a = []; for (var i = 0; i < n; i++) a.push([0,0,0]); return a; }
 
-var P = { tempo:50, coh:50, coup:35, depth:50, seed:5, sp:4.5, wmax:50, plan:true };
+var P = { tempo:50, coh:50, coup:35, apart:100, depth:50, seed:5, sp:4.5, wmax:50, plan:true };
 var sim = null;
 
 function clamp(x, a, b){ return x < a ? a : (x > b ? b : x); }
@@ -275,7 +276,7 @@ function runSim(){
   var sp = P.sp, W = ((NFL-1)/2 + 0.8)*sp + 0.8;
   var xmin = -W, xmax = W, ymin = 0.9, ymax = 5.6, zmin = 5.0 - zamp - 0.5, zmax = 5.0 + zamp + 1.1;
   var om = 0.25 + 0.9*P.tempo/100, zamp = 0.4 + 1.8*P.depth/100;
-  var kLead = 1.5, kCoh = 0.3 + 3.2*P.coh/100, kAli = 0.6, kSep = 0.9, kCoup = 1.8*P.coup/100, drag = 1.4, vmax = 9;
+  var kLead = 1.5, kCoh = 0.3 + 3.2*P.coh/100, kAli = 0.6, kSep = 0.9, kCoup = 1.8*P.coup/100, drag = 1.4, vmax = 9, kApart = 2.5*P.apart/100, RA = 1.7;
   var px = new Float64Array(NA), py = new Float64Array(NA), pz = new Float64Array(NA);
   var vx = new Float64Array(NA), vy = new Float64Array(NA), vz = new Float64Array(NA);
   var cen = new Float32Array(NF*NFL*3), tight = new Float32Array(NF*NFL), pos = new Float32Array(NF*NA*3);
@@ -312,7 +313,9 @@ function runSim(){
       var az = kLead*(ld[2]-pz[i]) + kCoh*(cz[f]-pz[i]) + kAli*(avz[f]-vz[i]) + kCoup*(cz[g2]-pz[i]);
       for (j = 0; j < NA; j++){ if (j === i) continue;
         var dx = px[i]-px[j], dy = py[i]-py[j], dz = pz[i]-pz[j], d2 = dx*dx + dy*dy + dz*dz;
-        if (d2 < 0.49){ var d = Math.sqrt(d2) + 1e-3, w = kSep*(1 - d/0.7)*6/d; ax += dx*w; ay += dy*w; az += dz*w; } }
+        if (d2 < 0.49){ var d = Math.sqrt(d2) + 1e-3, w = kSep*(1 - d/0.7)*6/d; ax += dx*w; ay += dy*w; az += dz*w; }
+        /* lights of another flock are pushed away, so by default the flocks slide around each other and do not intertwine */
+        if (kApart > 0 && d2 < RA*RA && ((j/PER)|0) !== f){ var d3 = Math.sqrt(d2) + 1e-3, w3 = kApart*(1 - d3/RA)*(1 - d3/RA)*14/d3; ax += dx*w3; ay += dy*w3; az += dz*w3; } }
       if (px[i] < xmin+0.8) ax += (xmin+0.8-px[i])*4; if (px[i] > xmax-0.8) ax -= (px[i]-xmax+0.8)*4;
       if (py[i] < ymin+0.5) ay += (ymin+0.5-py[i])*4; if (py[i] > ymax-0.5) ay -= (py[i]-ymax+0.5)*4;
       if (pz[i] < zmin+0.5) az += (zmin+0.5-pz[i])*4; if (pz[i] > zmax-0.5) az -= (pz[i]-zmax+0.5)*4;
@@ -1069,6 +1072,7 @@ function bindRange(id, fmt, fn){
 bindRange('iTempo', function(v){ return v + '%'; }, function(v){ P.tempo = v; });
 bindRange('iCoh', function(v){ return v + '%'; }, function(v){ P.coh = v; });
 bindRange('iCoup', function(v){ return v + '%'; }, function(v){ P.coup = v; });
+bindRange('iApart', function(v){ return v + '%'; }, function(v){ P.apart = v; });
 bindRange('iDepth', function(v){ return v + '%'; }, function(v){ P.depth = v; });
 bindRange('iSeed', function(v){ return String(v); }, function(v){ P.seed = v; pokes.length = 0; $('bClear').hidden = true; });
 bindRange('iSp', function(v){ return v.toFixed(1) + ' m'; }, function(v){ P.sp = v; });
