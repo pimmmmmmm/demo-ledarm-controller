@@ -23,6 +23,7 @@ h1,h2{margin:0;font-weight:700}
 @media (min-width:900px){.viewport{height:clamp(560px,82vh,980px)}}
 #gl{display:block;position:absolute;left:0;top:0;touch-action:none;cursor:grab;outline:none}
 #gl:active{cursor:grabbing}
+#gl.touch,#gl.touch:active{cursor:crosshair}
 #gl:focus-visible{box-shadow:inset 0 0 0 2px #fff}
 .trans{grid-area:trans;display:flex;align-items:center;gap:14px;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
 .trans .sl{flex:1;margin:0;min-width:0}
@@ -256,7 +257,7 @@ function polyDist(A, B){
 }
 
 /* touches: points in the water that push or pull the lights for a few frames; they are part of the input, so the arms follow them like everything else */
-var pokes = [], pk = {}, PR = 3.5, PUSH = 45, PULL = 26;
+var pokes = [], pk = {}, PR = 4, PUSH = 150, PULL = 70;
 function pokesRebuild(){ pk = {}; for (var q = 0; q < pokes.length; q++){ var o = pokes[q]; (pk[o.k] || (pk[o.k] = [])).push(o); } }
 function runSim(){
   var rnd = mulberry(P.seed*7919 + 11);
@@ -452,7 +453,7 @@ function runSim(){
 }
 
 /* ------------------------------------------------------------------ view state */
-var G = { frame:0, playing:false, last:0, dirty:true, az:2.75, pol:1.12, rad:27, tx:0, ty:2.8, tz:3.6, pausedType:[false,false,false,false,false], sound:false, trails:true, touch:'push', noCube:false, rec:false, pokeDirty:false };
+var G = { frame:0, playing:false, last:0, dirty:true, az:2.75, pol:1.12, rad:27, tx:0, ty:2.8, tz:3.6, pausedType:[false,false,false,false,false], sound:false, trails:true, touch:'push', noCube:false, rec:false, pokeDirty:false, hover:false };
 var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion:reduce)').matches;
 
 /* ------------------------------------------------------------------ three.js scene */
@@ -601,7 +602,11 @@ var curState = null;
 /* light trails: only the LED points go on layer 1, which a second, half size render target collects with a slow fade */
 armMeshes.forEach(function(a){ a.leds.layers.enable(1); });
 agPts.layers.enable(1); agRefl.layers.enable(1);
-var pokeMark = new THREE.Sprite(new THREE.SpriteMaterial({ map:glowTex, color:0xffffff, transparent:true, opacity:0.28, blending:THREE.AdditiveBlending, depthWrite:false, depthTest:false }));
+var ringTex = (function(){ var c = document.createElement('canvas'); c.width = c.height = 128; var x = c.getContext('2d');
+  x.strokeStyle = '#fff'; x.lineWidth = 5; x.beginPath(); x.arc(64, 64, 58, 0, 6.2832); x.stroke();
+  x.fillStyle = 'rgba(255,255,255,0.12)'; x.beginPath(); x.arc(64, 64, 58, 0, 6.2832); x.fill();
+  x.fillStyle = '#fff'; x.beginPath(); x.arc(64, 64, 4, 0, 6.2832); x.fill(); return new THREE.CanvasTexture(c); })();
+var pokeMark = new THREE.Sprite(new THREE.SpriteMaterial({ map:ringTex, color:0xffffff, transparent:true, opacity:0.55, depthWrite:false, depthTest:false }));
 pokeMark.scale.setScalar(PR*2); pokeMark.visible = false; scene.add(pokeMark);
 
 function lerpf(a, b, t){ return a + (b-a)*t; }
@@ -763,7 +768,7 @@ function trAccumulate(){
   trGain(1);
   if (n > 1) updateScene(fr);
   scene.background = bg; scene.fog = fog; renderer.autoClear = ac; renderer.setRenderTarget(null);
-  pokeMark.visible = !!touchDown;
+  pokeMark.visible = !!(touchDown || G.hover);
   TRN.last = fr; TRN.sig = sig;
 }
 function trComposite(){
@@ -787,22 +792,24 @@ function worldAt(cx, cy){
 function addPoke(cx, cy, sgn){
   var hit = worldAt(cx, cy); if (!hit) return;
   var k0 = Math.max(0, Math.min(NF-1, Math.round(G.frame))), kk, o;
-  for (kk = k0; kk < Math.min(NF, k0 + 3); kk++){
+  for (kk = k0; kk < Math.min(NF, k0 + 4); kk++){
     o = stroke[kk];
     if (o){ o.x = hit.x; o.y = hit.y; o.z = hit.z; }
     else { o = { k:kk, x:hit.x, y:hit.y, z:hit.z, s:sgn }; stroke[kk] = o; pokes.push(o); }
   }
   if (pokes.length > 5000) pokes.splice(0, pokes.length - 5000);
-  pokeMark.position.copy(hit); pokeMark.visible = true; pokeMark.material.color.setHex(sgn > 0 ? 0xffffff : 0x7fd1ff);
+  pokeMark.position.copy(hit); pokeMark.visible = true; pokeMark.material.opacity = 0.9; pokeMark.material.color.setHex(sgn > 0 ? 0xffffff : 0x7fd1ff);
   G.pokeDirty = true; G.dirty = true; $('bClear').hidden = false; $('hint').classList.add('gone');
 }
 function touchMode(e){ var m = G.touch; if (m === 'off') return 0; var sg = m === 'push' ? 1 : -1; if (e && e.shiftKey) sg = -sg; return sg; }
 $('bTouch').addEventListener('click', function(){
   G.touch = G.touch === 'push' ? 'pull' : (G.touch === 'pull' ? 'off' : 'push');
-  this.textContent = 'Touch: ' + G.touch; this.classList.toggle('on', G.touch !== 'off'); this.setAttribute('aria-pressed', G.touch !== 'off' ? 'true' : 'false');
+  gl.classList.toggle('touch', G.touch !== 'off'); if (G.touch === 'off'){ G.hover = false; pokeMark.visible = false; } this.textContent = 'Touch: ' + G.touch; this.classList.toggle('on', G.touch !== 'off'); this.setAttribute('aria-pressed', G.touch !== 'off' ? 'true' : 'false');
   $('hint').textContent = G.touch === 'off' ? 'Drag to turn the view. Touch is off.' : 'Press and drag to ' + G.touch + ' the lights. Right-drag, or Touch: off, turns the view.'; $('hint').classList.remove('gone'); gl.style.cursor = '';
 });
+gl.classList.add('touch');
 $('bClear').addEventListener('click', function(){ pokes.length = 0; stroke = {}; this.hidden = true; recompute(); });
+gl.addEventListener('pointerleave', function(){ if (G.hover){ G.hover = false; if (!touchDown) pokeMark.visible = false; G.dirty = true; } });
 gl.addEventListener('contextmenu', function(e){ e.preventDefault(); });
 
 /* orbit */
@@ -815,6 +822,10 @@ gl.addEventListener('pointerdown', function(e){
 });
 gl.addEventListener('pointermove', function(e){
   var hv = cubePick(e); if (hv < -1) hv = -1;
+  if (!drag){
+    if (G.touch !== 'off' && hv < 0){ var hp = worldAt(e.clientX, e.clientY); if (hp){ G.hover = true; pokeMark.position.copy(hp); pokeMark.material.color.setHex(G.touch === 'pull' ? 0x7fd1ff : 0xffffff); pokeMark.visible = true; G.dirty = true; } }
+    else if (G.hover){ G.hover = false; pokeMark.visible = false; G.dirty = true; }
+  }
   if (hv !== cubeHover){ cubeHover = hv; paintCube(); gl.style.cursor = hv >= 0 ? 'pointer' : ''; G.dirty = true; }
   if (drag && drag.poke){ if (touchDown){ touchDown.x = e.clientX; touchDown.y = e.clientY; addPoke(e.clientX, e.clientY, touchDown.s); } return; }
   if (!drag) return;
@@ -823,7 +834,7 @@ gl.addEventListener('pointermove', function(e){
   if (G.view){ G.view = null; Object.keys(VBTN).forEach(function(n){ $(VBTN[n]).classList.remove('on'); $(VBTN[n]).setAttribute('aria-pressed', 'false'); }); }
   G.az = drag.az - (e.clientX-drag.x)*0.006; G.pol = clamp(drag.pol - (e.clientY-drag.y)*0.006, 0.02, 1.75); G.dirty = true;
 });
-function endDrag(){ drag = null; touchDown = null; pokeMark.visible = false; G.dirty = true; }
+function endDrag(){ drag = null; touchDown = null; pokeMark.material.opacity = 0.55; pokeMark.visible = !!G.hover; G.dirty = true; }
 gl.addEventListener('pointerup', function(e){
   if (drag && drag.cube && !drag.moved){ var idx = cubePick(e); if (idx >= 0) setView(CFACES[idx].v); }
   endDrag();
