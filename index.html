@@ -23,7 +23,7 @@ h1,h2{margin:0;font-weight:700}
 @media (min-width:900px){.viewport{height:clamp(560px,82vh,980px)}}
 #gl{display:block;position:absolute;left:0;top:0;touch-action:none;cursor:grab;outline:none}
 #gl:active{cursor:grabbing}
-#gl.touch,#gl.touch:active{cursor:crosshair}
+
 #gl:focus-visible{box-shadow:inset 0 0 0 2px #fff}
 .trans{grid-area:trans;display:flex;align-items:center;gap:14px;padding:10px 16px;background:var(--panel);border-bottom:1px solid var(--line)}
 .trans .sl{flex:1;margin:0;min-width:0}
@@ -73,6 +73,8 @@ dd{margin:0;font-variant-numeric:tabular-nums;text-align:right}
 .tools .b.on{background:var(--ink);border-color:#fff;color:#fff}
 .hint{position:absolute;left:12px;top:10px;max-width:min(60%,340px);font-size:12px;line-height:1.35;color:#c9d3e3;background:rgba(7,10,18,.72);border:1px solid #2a3445;border-radius:3px;padding:6px 9px;pointer-events:none;transition:opacity .8s}
 .hint.gone{opacity:0}
+.tip{position:absolute;left:0;top:0;display:none;align-items:center;gap:5px;pointer-events:none;font-size:12px;color:#fff;background:rgba(7,10,18,.8);border:1px solid #4a5870;border-radius:3px;padding:3px 7px 3px 5px;white-space:nowrap;z-index:2}
+.tip svg{width:15px;height:15px;flex:none}
 .shot{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(88%,560px);background:#0c111c;border:1px solid #39465a;border-radius:4px;padding:10px;z-index:3;display:none}
 .shot.open{display:block}
 .shot img,.shot video{display:block;width:100%;max-height:60vh;object-fit:contain;background:#000}
@@ -102,7 +104,8 @@ dd{margin:0;font-variant-numeric:tabular-nums;text-align:right}
 <div class="app">
   <section class="viewport" id="sheet" aria-label="3D viewport">
     <canvas id="gl" tabindex="0" role="img" aria-label="Five robot arms on a quay, each with a glowing ring, following five flocks of light over the water. Press and drag to push the flocks, or use the Touch button to switch to orbiting. Arrow keys rotate. A view cube in the top right corner switches the side you look from."></canvas>
-    <div class="hint" id="hint">Press and drag to push the lights. Right-drag, or Touch: off, turns the view.</div>
+    <div class="hint" id="hint">Move over the lights and press to push them. Drag anywhere else to turn the view.</div>
+    <div class="tip" id="tip"><svg viewBox="0 0 16 16" fill="none" stroke="#fff" stroke-width="1.3" stroke-linejoin="round"><path d="M3 2l8 5.2-3.6.9 2.3 4.2-1.7.9-2.3-4.2L3 12.5z" fill="#fff"/><path d="M11.5 3.2a4 4 0 0 1 1.6 3M13.2 1.6a6.4 6.4 0 0 1 2.4 4.6" stroke-linecap="round"/></svg><span id="tipT">Push</span></div>
     <div class="views" role="group" aria-label="Camera views"><button class="b on" id="bReset" type="button" aria-pressed="true">Overview</button><button class="b" id="bQuay" type="button" aria-pressed="false">From the quay</button><button class="b" id="bBoat" type="button" aria-pressed="false">From a boat</button></div>
     <div class="tools" role="group" aria-label="Touch, trails and capture"><button class="b on" id="bTouch" type="button" aria-pressed="true">Touch: push</button><button class="b on" id="bTrails" type="button" aria-pressed="true">Trails: on</button><button class="b" id="bClear" type="button" hidden>Clear touches</button><button class="b" id="bPhoto" type="button">Photo</button><button class="b" id="bFilm" type="button">Film 6 s</button></div>
     <div class="shot" id="shot" role="dialog" aria-label="Capture"><div id="shotBody"></div><div class="acts"><a class="b" id="shotSave" download="swarm.png">Save</a><button class="b" id="shotClose" type="button">Close</button><span id="shotNote">Or right-click the picture to save it.</span></div></div>
@@ -727,7 +730,7 @@ var TRN = { rt:null, last:-1, sig:'', tau:2.0, gain:3, ortho:new THREE.Orthograp
 TRN.fadeMat = new THREE.MeshBasicMaterial({ color:0x000000, transparent:true, opacity:0.1, depthTest:false, depthWrite:false });
 TRN.fadeScene = new THREE.Scene(); TRN.fadeScene.add(new THREE.Mesh(TRN.quadG, TRN.fadeMat));
 TRN.compMat = new THREE.ShaderMaterial({
-  uniforms:{ t:{ value:null }, px:{ value:new THREE.Vector2(1, 1) }, k:{ value:0.4 } },
+  uniforms:{ t:{ value:null }, px:{ value:new THREE.Vector2(1, 1) }, k:{ value:0.1 } },
   vertexShader:'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
   fragmentShader:'uniform sampler2D t; uniform vec2 px; uniform float k; varying vec2 vUv;\n'
     + 'void main(){ vec3 c = texture2D(t, vUv).rgb*0.32; float a, r;\n'
@@ -783,14 +786,34 @@ $('bTrails').addEventListener('click', function(){ setTrails(!G.trails); });
 /* touch: press and drag to push (or pull) the lights near the pointer */
 var touchDown = null, lastRc = 0, rcDur = 60, stroke = {};
 var rayC = new THREE.Raycaster(), planeT = new THREE.Plane(), vDir = new THREE.Vector3(), cMid = new THREE.Vector3(0, 3, 5);
-function worldAt(cx, cy){
+function worldAt(cx, cy, ctr){
   var r = gl.getBoundingClientRect();
   rayC.setFromCamera(new THREE.Vector2((cx - r.left)/r.width*2 - 1, -((cy - r.top)/r.height*2 - 1)), camera);
-  camera.getWorldDirection(vDir); planeT.setFromNormalAndCoplanarPoint(vDir, cMid);
+  camera.getWorldDirection(vDir); planeT.setFromNormalAndCoplanarPoint(vDir, ctr || cMid);
   return rayC.ray.intersectPlane(planeT, new THREE.Vector3());
 }
-function addPoke(cx, cy, sgn){
-  var hit = worldAt(cx, cy); if (!hit) return;
+/* is the pointer on one of the lights? the swarm points and the LEDs on the rings count; returns the nearest one in the world */
+var pvP = new THREE.Vector3();
+function overLights(cx, cy){
+  var r = gl.getBoundingClientRect(), w = r.width, h = r.height, mx = cx - r.left, my = cy - r.top, rad = Math.max(28, w*0.04), best = rad*rad, hit = null, i, a;
+  function test(arr, n){
+    for (var q = 0; q < n; q++){
+      pvP.set(arr[q*3], arr[q*3+1], arr[q*3+2]).project(camera); if (pvP.z > 1) continue;
+      var dx = (pvP.x*0.5 + 0.5)*w - mx, dy = (-pvP.y*0.5 + 0.5)*h - my, d2 = dx*dx + dy*dy;
+      if (d2 < best){ best = d2; hit = [arr[q*3], arr[q*3+1], arr[q*3+2]]; }
+    }
+  }
+  camera.updateMatrixWorld(); test(agPos, NA);
+  for (a = 0; a < armMeshes.length; a++) test(armMeshes[a].ledPos, NLED);
+  return hit ? new THREE.Vector3(hit[0], hit[1], hit[2]) : null;
+}
+function setTip(on, cx, cy, sg){
+  var t = $('tip'); if (!on){ t.style.display = 'none'; return; }
+  var r = sheet.getBoundingClientRect(); t.style.display = 'flex'; $('tipT').textContent = (sg > 0 ? 'Push' : 'Pull');
+  t.style.transform = 'translate(' + Math.min(cx - r.left + 16, r.width - 80) + 'px,' + Math.min(cy - r.top + 14, r.height - 30) + 'px)';
+}
+function addPoke(cx, cy, sgn, ctr){
+  var hit = worldAt(cx, cy, ctr); if (!hit) return;
   var k0 = Math.max(0, Math.min(NF-1, Math.round(G.frame))), kk, o;
   for (kk = k0; kk < Math.min(NF, k0 + 4); kk++){
     o = stroke[kk];
@@ -804,37 +827,38 @@ function addPoke(cx, cy, sgn){
 function touchMode(e){ var m = G.touch; if (m === 'off') return 0; var sg = m === 'push' ? 1 : -1; if (e && e.shiftKey) sg = -sg; return sg; }
 $('bTouch').addEventListener('click', function(){
   G.touch = G.touch === 'push' ? 'pull' : (G.touch === 'pull' ? 'off' : 'push');
-  gl.classList.toggle('touch', G.touch !== 'off'); if (G.touch === 'off'){ G.hover = false; pokeMark.visible = false; } this.textContent = 'Touch: ' + G.touch; this.classList.toggle('on', G.touch !== 'off'); this.setAttribute('aria-pressed', G.touch !== 'off' ? 'true' : 'false');
-  $('hint').textContent = G.touch === 'off' ? 'Drag to turn the view. Touch is off.' : 'Press and drag to ' + G.touch + ' the lights. Right-drag, or Touch: off, turns the view.'; $('hint').classList.remove('gone'); gl.style.cursor = '';
+  if (G.touch === 'off'){ G.hover = false; pokeMark.visible = false; setTip(false); gl.style.cursor = ''; } this.textContent = 'Touch: ' + G.touch; this.classList.toggle('on', G.touch !== 'off'); this.setAttribute('aria-pressed', G.touch !== 'off' ? 'true' : 'false');
+  $('hint').textContent = G.touch === 'off' ? 'Drag to turn the view. Touch is off.' : 'Move over the lights and press to ' + G.touch + ' them. Drag anywhere else to turn the view.'; $('hint').classList.remove('gone'); gl.style.cursor = '';
 });
-gl.classList.add('touch');
 $('bClear').addEventListener('click', function(){ pokes.length = 0; stroke = {}; this.hidden = true; recompute(); });
-gl.addEventListener('pointerleave', function(){ if (G.hover){ G.hover = false; if (!touchDown) pokeMark.visible = false; G.dirty = true; } });
+gl.addEventListener('pointerleave', function(){ if (G.hover){ G.hover = false; if (!touchDown) pokeMark.visible = false; setTip(false); G.dirty = true; } });
 gl.addEventListener('contextmenu', function(e){ e.preventDefault(); });
 
 /* orbit */
 var drag = null;
 gl.addEventListener('pointerdown', function(e){
-  G.anim = null; var onCube = cubePick(e) >= 0, sg = (!onCube && e.button === 0) ? touchMode(e) : 0;
+  G.anim = null; var onCube = cubePick(e) >= 0, sg = (!onCube && e.button === 0) ? touchMode(e) : 0, lp = sg ? overLights(e.clientX, e.clientY) : null;
+  if (!lp) sg = 0;
   drag = { x:e.clientX, y:e.clientY, az:G.az, pol:G.pol, moved:false, cube:onCube, poke:sg !== 0 };
   try { gl.setPointerCapture(e.pointerId); } catch(_){}
-  if (sg){ touchDown = { x:e.clientX, y:e.clientY, s:sg }; stroke = {}; if (!G.playing) setPlaying(true); addPoke(e.clientX, e.clientY, sg); }
+  if (sg){ touchDown = { x:e.clientX, y:e.clientY, s:sg, c:lp }; stroke = {}; if (!G.playing) setPlaying(true); addPoke(e.clientX, e.clientY, sg, lp); setTip(true, e.clientX, e.clientY, sg); }
 });
 gl.addEventListener('pointermove', function(e){
   var hv = cubePick(e); if (hv < -1) hv = -1;
   if (!drag){
-    if (G.touch !== 'off' && hv < 0){ var hp = worldAt(e.clientX, e.clientY); if (hp){ G.hover = true; pokeMark.position.copy(hp); pokeMark.material.color.setHex(G.touch === 'pull' ? 0x7fd1ff : 0xffffff); pokeMark.visible = true; G.dirty = true; } }
-    else if (G.hover){ G.hover = false; pokeMark.visible = false; G.dirty = true; }
+    var lp2 = (G.touch !== 'off' && hv < 0) ? overLights(e.clientX, e.clientY) : null;
+    if (lp2){ var sg2 = touchMode(e); G.hover = true; pokeMark.position.copy(lp2); pokeMark.material.color.setHex(sg2 < 0 ? 0x7fd1ff : 0xffffff); pokeMark.visible = true; G.dirty = true; gl.style.cursor = 'pointer'; setTip(true, e.clientX, e.clientY, sg2); }
+    else if (G.hover){ G.hover = false; pokeMark.visible = false; G.dirty = true; gl.style.cursor = ''; setTip(false); }
   }
-  if (hv !== cubeHover){ cubeHover = hv; paintCube(); gl.style.cursor = hv >= 0 ? 'pointer' : ''; G.dirty = true; }
-  if (drag && drag.poke){ if (touchDown){ touchDown.x = e.clientX; touchDown.y = e.clientY; addPoke(e.clientX, e.clientY, touchDown.s); } return; }
+  if (hv !== cubeHover){ cubeHover = hv; paintCube(); if (hv >= 0 || !G.hover) gl.style.cursor = hv >= 0 ? 'pointer' : ''; G.dirty = true; }
+  if (drag && drag.poke){ if (touchDown){ touchDown.x = e.clientX; touchDown.y = e.clientY; addPoke(e.clientX, e.clientY, touchDown.s, touchDown.c); setTip(true, e.clientX, e.clientY, touchDown.s); } return; }
   if (!drag) return;
   if (!drag.moved && Math.abs(e.clientX-drag.x) + Math.abs(e.clientY-drag.y) < 5) return;
   drag.moved = true;
   if (G.view){ G.view = null; Object.keys(VBTN).forEach(function(n){ $(VBTN[n]).classList.remove('on'); $(VBTN[n]).setAttribute('aria-pressed', 'false'); }); }
   G.az = drag.az - (e.clientX-drag.x)*0.006; G.pol = clamp(drag.pol - (e.clientY-drag.y)*0.006, 0.02, 1.75); G.dirty = true;
 });
-function endDrag(){ drag = null; touchDown = null; pokeMark.material.opacity = 0.55; pokeMark.visible = !!G.hover; G.dirty = true; }
+function endDrag(){ drag = null; touchDown = null; pokeMark.material.opacity = 0.55; pokeMark.visible = false; G.hover = false; setTip(false); gl.style.cursor = ''; G.dirty = true; }
 gl.addEventListener('pointerup', function(e){
   if (drag && drag.cube && !drag.moved){ var idx = cubePick(e); if (idx >= 0) setView(CFACES[idx].v); }
   endDrag();
@@ -1027,7 +1051,7 @@ function tick(ts){
     G.last = ts;
   }
   stepCamera();
-  if (touchDown) addPoke(touchDown.x, touchDown.y, touchDown.s);
+  if (touchDown) addPoke(touchDown.x, touchDown.y, touchDown.s, touchDown.c);
   if (G.pokeDirty){
     var nw = performance.now();
     if (nw - lastRc > Math.max(120, 1.6*rcDur)){ recompute(); rcDur = performance.now() - nw; lastRc = performance.now(); G.pokeDirty = false; }
